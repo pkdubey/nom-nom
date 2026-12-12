@@ -1,0 +1,7 @@
+name: nomnom_rider
+description: Nom Nom Offline-First Delivery Partner App (Corridor & Hub-Drop Routing)
+version: 9.0.0+1
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+dependencies:
+  flutter: { sdk: flutter }

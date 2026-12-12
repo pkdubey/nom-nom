@@ -1,0 +1,7 @@
+name: nomnom_customer
+description: Nom Nom Customer Mobile App (Preference-Led Discovery & Meal Waves)
+version: 9.0.0+1
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+dependencies:
+  flutter: { sdk: flutter }

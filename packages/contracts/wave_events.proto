@@ -1,0 +1,27 @@
+syntax = "proto3";
+package nomnom.wave.v1;
+
+message WaveInvitedEvent {
+  string wave_id = 1;
+  string wave_type = 2; // STANDARD | ANCHOR | CORRIDOR | SURPLUS
+  string h3_cell = 3;
+  string outlet_id = 4;
+  int32 confirmed_count = 5;
+  int32 interested_count = 6;
+  int32 current_tier = 7;
+  double estimated_saving_inr = 8;
+  string cutoff_at = 9;
+}
+
+message OrderFulfilledEvent {
+  string event_id = 1;
+  string idempotency_key = 2;
+  string order_id = 3;
+  string wave_id = 4;
+  string outlet_id = 5;
+  string drop_mode = 6; // DOORSTEP | HUB_DROP
+  bool billing_eligible = 7;
+  string plan_id = 8;
+  int32 plan_version = 9;
+  double applied_per_order_rate_inr = 10;
+}

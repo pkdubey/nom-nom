@@ -1,0 +1,5 @@
+apiVersion: v2
+name: nom-nom-platform
+description: Helm chart for Nom Nom Hyperlocal Meal Wave microservices
+version: 0.9.0
+appVersion: "9.0.0"

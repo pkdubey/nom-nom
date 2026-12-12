@@ -1,0 +1,10 @@
+{
+  "name": "nom-nom-platform",
+  "version": "9.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node services/commerce-api/src/server.mjs",
+    "test:node": "node tests/e2e_acceptance_test.mjs",
+    "test:py": "python tests/test_vrp_and_agents.py"
+  }
+}

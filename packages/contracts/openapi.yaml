@@ -1,0 +1,30 @@
+openapi: 3.1.0
+info:
+  title: Nom Nom Hyperlocal Meal Wave API
+  version: 9.0.0
+  description: Preference-led discovery, H3 Meal Waves, Tiered Cashback, Hub-Drop & ₹20/order Merchant Billing.
+paths:
+  /v1/auth/otp/verify:
+    post:
+      summary: Verify OTP and capture DPDP consent
+  /v1/preferences:
+    put:
+      summary: Set mandatory Veg / Non-Veg / Both & Dietary Shield
+  /v1/discovery/search:
+    get:
+      summary: Sub-50ms preference-filtered dish search & H3 intent emission
+  /v1/waves/match:
+    get:
+      summary: Match active or anchor Meal Waves in H3 Res-9 cell (zero peer PII)
+  /v1/waves/{waveId}/join:
+    post:
+      summary: Opt-in to Meal Wave (Doorstep or ₹0 Hub-Drop) with idempotency key
+  /v1/orders/checkout:
+    post:
+      summary: Idempotent individual checkout with TigerBeetle Two-Phase Pending Hold
+  /v1/kds/waves/{waveId}/ticket:
+    get:
+      summary: Consolidated batch ticket + participant QR packing breakdown
+  /v1/admin/pricing-plans:
+    post:
+      summary: Create effective-dated merchant pricing plan (e.g. ₹20/order)

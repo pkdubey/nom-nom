@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nom Nom — Predictive Hyperlocal Food Commerce (v9.0)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; margin: 0; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    .theme-espresso {
+      background: #0D0907; color: #FFFBF7;
+      background-image: radial-gradient(circle at 12% 8%, rgba(255, 77, 0, 0.16), transparent 36%),
+                        radial-gradient(circle at 88% 15%, rgba(255, 176, 32, 0.10), transparent 36%);
+    }
+    .theme-cream {
+      background: #FFFBF7; color: #1A120E;
+      background-image: radial-gradient(circle at 12% 8%, rgba(255, 77, 0, 0.08), transparent 36%),
+                        radial-gradient(circle at 88% 15%, rgba(255, 176, 32, 0.10), transparent 36%);
+    }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+const { useState, useEffect, useCallback } = React;
+const html = htm.bind(React.createElement);
+
+const api = async (url, method = 'GET', body = null) => {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+};
+
+const DISH_IMAGES = {
+  itm_biryani: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80',
+  itm_paneer_biryani: '/images/paneer_biryani.jpg',
+  itm_fries: 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?auto=format&fit=crop&w=600&q=80',
+  itm_jain_thali: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=600&q=80',
+};
+const DEFAULT_DISH_IMG = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=600&q=80';
+
+function App() {
+  const [dark, setDark] = useState(false);
+  const [session, setSession] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('nomnom_session') || 'null'); } catch { return null; }
+  });
+  const [needsPrefGate, setNeedsPrefGate] = useState(false);
+
+  // Login Form State
+  const [phone, setPhone] = useState('9876543210');
+  const [otp, setOtp] = useState('1234');
+  const [otpSent, setOtpSent] = useState(false);
+  const [loginRole, setLoginRole] = useState('customer');
+  const [consent, setConsent] = useState(true);
+
+  const [tab, setTab] = useState('customer');
+  const [query, setQuery] = useState('');
+  const [qty, setQty] = useState(1);
+  const [lockerOtpInput, setLockerOtpInput] = useState('');
+  const [pref, setPref] = useState({ foodMode: 'BOTH', pureVegOnly: false, jain: false });
+  const [dishes, setDishes] = useState([]);
+  const [matchedWave, setMatchedWave] = useState(null);
+  const [state, setState] = useState({ waves: [], orders: [], routes: [], supportTickets: [], balances: {}, ledgerEntries: [], auditLogs: [] });
+  const [toastMsg, setToastMsg] = useState('');
+  const [countdown, setCountdown] = useState('09:59');
+  const [invoice, setInvoice] = useState(null);
+  const [simResult, setSimResult] = useState(null);
+  const [simRate, setSimRate] = useState(25);
+  const [onbForm, setOnbForm] = useState({ restaurantName: 'Noida Spice Express', ownerName: 'Rajesh Verma', fssaiNo: 'FSSAI-12726001', pureVegKitchen: false });
+  const [cfg, setCfg] = useState({ waveCutoffMin: 10, corridorRadiusM: 500, anchorNudgeDailyCap: 2 });
+
+  const custId = session?.userId || 'cust_A';
+  const showToast = (msg) => { setToastMsg(msg); setTimeout(() => setToastMsg(''), 3000); };
+
+  const refreshAll = useCallback(async () => {
+    try { setState(await api('/v1/state')); } catch {}
+  }, []);
+
+  const runSearch = useCallback(async (uid = custId, q = query) => {
+    try {
+      const data = await api(`/v1/discovery/search?userId=${encodeURIComponent(uid)}&query=${encodeURIComponent(q)}`);
+      setDishes(data.results || []);
+      setMatchedWave(data.activeWaveMatch);
+    } catch (e) {
+      if (e.message.includes('PREFERENCE_REQUIRED') || e.message.includes('User not found')) {
+        await api('/v1/auth/otp/verify', 'POST', { userId: uid, phone: '9999000001', consentAccepted: true });
+        await api('/v1/preferences', 'PUT', { userId: uid, foodMode: pref.foodMode, pureVegOnly: pref.pureVegOnly, dietaryTags: pref.jain ? ['JAIN'] : [] });
+        const retry = await api(`/v1/discovery/search?userId=${encodeURIComponent(uid)}&query=${encodeURIComponent(q)}`);
+        setDishes(retry.results || []);
+        setMatchedWave(retry.activeWaveMatch);
+      }
+    }
+  }, [custId, query, pref]);
+
+  useEffect(() => {
+    if (session && !needsPrefGate) {
+      refreshAll();
+      runSearch(session.userId, '');
+    }
+  }, [session, needsPrefGate, refreshAll, runSearch]);
+
+  useEffect(() => {
+    if (!matchedWave?.cutoff_at) return;
+    const id = setInterval(() => {
+      const diff = Math.max(0, Math.floor((new Date(matchedWave.cutoff_at).getTime() - Date.now()) / 1000));
+      setCountdown(`${String(Math.floor(diff / 60)).padStart(2, '0')}:${String(diff % 60).padStart(2, '0')}`);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [matchedWave]);
+
+  const handleSendOtp = async () => {
+    try {
+      const res = await api('/v1/auth/otp/send', 'POST', { phone });
+      setOtpSent(true);
+      showToast(`OTP Sent! Demo OTP: ${res.demoOtp}`);
+    } catch (e) { showToast(e.message); }
+  };
+
+  const handleLogin = async (roleOverride = null, uidOverride = null) => {
+    try {
+      if (!consent) return showToast('Please accept DPDP Act 2023 consent');
+      const role = roleOverride || loginRole;
+      const uid = uidOverride || (role === 'customer' ? `cust_${phone.slice(-4)}` : `${role}_1`);
+      const res = await api('/v1/auth/otp/verify', 'POST', { userId: uid, phone, consentAccepted: true });
+      const sess = { userId: res.user.userId, phone, role };
+      localStorage.setItem('nomnom_session', JSON.stringify(sess));
+      setSession(sess);
+      setTab(role === 'admin' ? 'admin' : role === 'restaurant' ? 'restaurant' : role === 'rider' ? 'rider' : 'customer');
+      if (res.requiresPreferencePrompt && role === 'customer') {
+        setNeedsPrefGate(true);
+      } else {
+        setNeedsPrefGate(false);
+        if (!res.user.foodMode) await api('/v1/preferences', 'PUT', { userId: uid, foodMode: 'BOTH' });
+      }
+      showToast(`Welcome to Nom Nom (${role.toUpperCase()})!`);
+    } catch (e) { showToast(e.message); }
+  };
+
+  const handleLogout = async () => {
+    try { await api('/v1/auth/logout', 'POST', { userId: custId }); } catch {}
+    localStorage.removeItem('nomnom_session');
+    setSession(null);
+    setNeedsPrefGate(false);
+    setOtpSent(false);
+    showToast('Logged out safely.');
+  };
+
+  const savePref = async (nextPref = pref) => {
+    try {
+      await api('/v1/preferences', 'PUT', {
+        userId: custId, foodMode: nextPref.foodMode, pureVegOnly: nextPref.pureVegOnly,
+        dietaryTags: nextPref.jain ? ['JAIN'] : [],
+      });
+      setPref(nextPref);
+      setNeedsPrefGate(false);
+      await runSearch(custId, query);
+      showToast('Dietary Shield saved!');
+    } catch (e) { showToast(e.message); }
+  };
+
+  const joinWave = async (dropMode, quantityOverride = qty) => {
+    if (!matchedWave) return;
+    try {
+      await api(`/v1/waves/${matchedWave.wave_id}/join`, 'POST', {
+        userId: custId, quantity: quantityOverride, dropMode, hubName: dropMode === 'HUB_DROP' ? 'Sector78_Gate_Hub' : null,
+        idempotencyKey: `ui_${custId}_${Date.now()}`,
+      });
+      showToast(`Joined Meal Wave (${quantityOverride}× via ${dropMode})!`);
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  };
+
+  const runOneClickDemo = async () => {
+    try {
+      await api('/v1/preferences', 'PUT', { userId: custId, foodMode: 'BOTH' });
+      const data = await api(`/v1/discovery/search?userId=${encodeURIComponent(custId)}&query=Biryani`);
+      const wid = data.activeWaveMatch.wave_id;
+      await api(`/v1/waves/${wid}/join`, 'POST', { userId: custId, quantity: 1, dropMode: 'DOORSTEP', idempotencyKey: `demo1_${Date.now()}` });
+      for (let i = 2; i <= 5; i++) {
+        const uid = `cust_${i}`;
+        await api('/v1/auth/otp/verify', 'POST', { userId: uid, phone: `999900000${i}`, consentAccepted: true });
+        await api('/v1/preferences', 'PUT', { userId: uid, foodMode: 'BOTH' });
+        await api(`/v1/waves/${wid}/join`, 'POST', {
+          userId: uid, quantity: 1, dropMode: i === 5 ? 'HUB_DROP' : 'DOORSTEP',
+          hubName: 'Sector78_Gate_Hub', idempotencyKey: `demo_${i}_${Date.now()}`,
+        });
+      }
+      await api(`/v1/waves/${wid}/close`, 'POST', { allowSoloFallback: true });
+      await api(`/v1/kds/waves/${wid}/accept`, 'POST', {});
+      await api(`/v1/kds/waves/${wid}/ready`, 'POST', {});
+      showToast('🎉 5-Customer Biryani Wave + Tier 2 Cashback + Rider Route Dispatched!');
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  };
+
+  const surface = dark ? 'bg-[#1A120E]/90 border-white/10 text-[#FFFBF7]' : 'bg-white/95 border-orange-950/10 text-[#1A120E] shadow-sm';
+  const subText = dark ? 'text-stone-400' : 'text-stone-500';
+  const inputCls = dark ? 'bg-[#0D0907] border-white/15 text-white' : 'bg-[#FFFBF7] border-orange-950/15 text-[#1A120E]';
+
+  // 1. LOGIN SCREEN
+  if (!session) {
+    return html`
+      <div className="min-h-screen flex items-center justify-center p-6 theme-cream">
+        <div className="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 rounded-3xl overflow-hidden shadow-2xl border border-orange-950/10 bg-white">
+          <div className="p-8 bg-gradient-to-br from-[#FF4D00] via-[#FF7A00] to-[#FFB020] text-white flex flex-col justify-between">
+            <div>
+              <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center font-extrabold text-2xl">N</div>
+              <h1 className="text-3xl font-extrabold mt-6 leading-tight">Order together.<br/>Unlock kitchen savings.</h1>
+              <p className="text-white/85 text-sm mt-3">Nom Nom connects neighbours in Sector 78 via H3 Meal Waves, Tier 2/3 batch cashback, and ₹0 Gate Hub Drop.</p>
+            </div>
+            <div className="text-xs text-white/80 font-semibold pt-6 border-t border-white/20">
+              v9.0 • DPDP Act 2023 Compliant • TigerBeetle Ledger
+            </div>
+          </div>
+
+          <div className="p-8 space-y-5">
+            <div>
+              <h2 className="text-2xl font-extrabold text-stone-900">Sign in to Nom Nom</h2>
+              <p className="text-xs text-stone-500 mt-1">Verify via Mobile OTP or use 1-Click Role Login below</p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">Role</label>
+                <select value=${loginRole} onChange=${e => setLoginRole(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold">
+                  <option value="customer">🍽️ Customer</option>
+                  <option value="restaurant">👨‍🍳 Restaurant Owner / KDS</option>
+                  <option value="rider">🛵 Delivery Partner</option>
+                  <option value="admin">⚡ Admin & FinOps</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">Mobile Number</label>
+                <div className="flex gap-2">
+                  <input value=${phone} onChange=${e => setPhone(e.target.value)} className="flex-1 px-3.5 py-2.5 rounded-xl border border-stone-200 text-sm" />
+                  <button onClick=${handleSendOtp} className="px-3.5 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-bold">Send OTP</button>
+                </div>
+              </div>
+              ${otpSent && html`
+                <div>
+                  <label className="block text-xs font-bold text-stone-600 mb-1">Enter OTP (Demo: 1234)</label>
+                  <input value=${otp} onChange=${e => setOtp(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 text-sm mono" />
+                </div>
+              `}
+              <label className="flex items-center gap-2 text-xs text-stone-600">
+                <input type="checkbox" checked=${consent} onChange=${e => setConsent(e.target.checked)} />
+                I consent to H3 intent matching under DPDP Act 2023.
+              </label>
+              <button onClick=${() => handleLogin()} className="w-full py-3 rounded-xl bg-[#FF4D00] text-white font-extrabold text-sm shadow-lg shadow-orange-500/25">
+                Verify OTP & Sign In →
+              </button>
+            </div>
+
+            <div className="pt-4 border-t border-stone-100">
+              <div className="text-[11px] font-bold text-stone-400 uppercase mb-2">1-Click Instant Demo Login</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button onClick=${() => handleLogin('customer', 'cust_A')} className="px-3 py-2 rounded-xl bg-orange-50 text-[#FF4D00] text-xs font-bold border border-orange-200">🍽️ Customer (cust_A)</button>
+                <button onClick=${() => handleLogin('restaurant', 'rest_paradise')} className="px-3 py-2 rounded-xl bg-amber-50 text-amber-700 text-xs font-bold border border-amber-200">👨‍🍳 Restaurant KDS</button>
+                <button onClick=${() => handleLogin('rider', 'rider_ravi_78')} className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">🛵 Rider Partner</button>
+                <button onClick=${() => handleLogin('admin', 'admin_finops')} className="px-3 py-2 rounded-xl bg-stone-900 text-white text-xs font-bold">⚡ Admin FinOps</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${toastMsg && html`<div className="fixed bottom-6 right-6 px-5 py-3 rounded-xl bg-[#1A120E] text-white font-bold text-sm shadow-2xl">${toastMsg}</div>`}
+      </div>
+    `;
+  }
+
+  // 2. MANDATORY FIRST-LOGIN DIETARY SHIELD GATE (BR-001)
+  if (needsPrefGate) {
+    return html`
+      <div className="min-h-screen flex items-center justify-center p-6 theme-cream">
+        <div className="max-w-lg w-full rounded-3xl bg-white p-8 shadow-2xl border border-orange-950/10 space-y-5">
+          <div className="text-xs font-extrabold text-[#FF4D00] uppercase tracking-widest">First-Login Dietary Shield (BR-001)</div>
+          <h1 className="text-2xl font-extrabold text-stone-900">What kind of food would you like to see?</h1>
+          <div className="space-y-2.5">
+            ${[['VEG', '🟢 Vegetarian'], ['NON_VEG', '🔺 Non-Vegetarian'], ['BOTH', '🍽️ Both (Veg & Non-Veg)']].map(([m, lbl]) => html`
+              <button key=${m} onClick=${() => setPref({ ...pref, foodMode: m })}
+                className=${`w-full p-4 rounded-2xl border text-left font-bold text-sm ${pref.foodMode === m ? 'border-[#FF4D00] bg-orange-50 text-[#FF4D00]' : 'border-stone-200'}`}>
+                ${lbl}
+              </button>
+            `)}
+          </div>
+          <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 text-xs font-bold">
+            <span>🛡️ 100% Pure Veg Kitchen Only</span>
+            <input type="checkbox" checked=${pref.pureVegOnly} onChange=${e => setPref({ ...pref, pureVegOnly: e.target.checked })} />
+          </label>
+          <label className="flex items-center justify-between p-3 rounded-xl bg-stone-50 text-xs font-bold">
+            <span>✦ Jain (No Onion / Garlic)</span>
+            <input type="checkbox" checked=${pref.jain} onChange=${e => setPref({ ...pref, jain: e.target.checked })} />
+          </label>
+          <button onClick=${() => savePref(pref)} className="w-full py-3.5 rounded-xl bg-[#FF4D00] text-white font-extrabold text-sm">
+            Save Preference & Enter Discovery →
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  const wallet = state.balances[`wallet_${custId}`]?.posted || 0;
+  const rentalRev = state.balances['nomnom_usage_rental_revenue']?.posted || 0;
+  const cbTotal = state.ledgerEntries.filter(e => e.entryType === 'WAVE_CASHBACK').reduce((s, e) => s + e.amountInr, 0);
+
+  return html`
+    <div className=${`min-h-screen flex flex-col lg:flex-row ${dark ? 'theme-espresso' : 'theme-cream'}`}>
+      <aside className=${`lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r p-5 flex flex-col justify-between ${dark ? 'bg-[#120C09]/95 border-white/10' : 'bg-white/90 border-orange-950/10'}`}>
+        <div>
+          <div className="flex items-center gap-3 pb-5 border-b border-orange-500/15">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#FF4D00] to-[#FFB020] flex items-center justify-center text-white font-extrabold text-lg">N</div>
+            <div>
+              <div className="font-extrabold text-lg tracking-tight">NOM NOM</div>
+              <div className=${`text-xs ${subText}`}>${session.userId} • ${session.role}</div>
+            </div>
+          </div>
+
+          <div className="mt-5 flex lg:flex-col gap-2 overflow-x-auto">
+            ${[
+              ['customer', '🍽️ Customer App'],
+              ['restaurant', '👨‍🍳 Restaurant KDS'],
+              ['rider', '🛵 Delivery Partner'],
+              ['admin', '⚡ Admin & FinOps'],
+            ].map(([id, label]) => html`
+              <button key=${id} onClick=${() => setTab(id)}
+                className=${`px-3.5 py-2.5 rounded-xl text-left text-sm font-bold transition whitespace-nowrap ${
+                  tab === id ? 'bg-gradient-to-r from-[#FF4D00] to-[#FF7A00] text-white shadow-md' : `${subText} hover:bg-orange-500/10`
+                }`}>
+                ${label}
+              </button>
+            `)}
+          </div>
+        </div>
+
+        <div className="hidden lg:block space-y-2">
+          <a href="/admin" className="block w-full text-center px-3 py-2 rounded-xl bg-[#FF4D00]/15 border border-[#FF4D00]/30 text-[#FF4D00] text-xs font-extrabold">⚡ Open Full Web Admin (/admin)</a>
+          <a href="/mobile-preview" className="block w-full text-center px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500 text-xs font-extrabold">📱 Mobile App Simulator</a>
+          <button onClick=${handleLogout} className="w-full px-3 py-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-500 text-xs font-extrabold">🚪 Logout (${session.userId})</button>
+        </div>
+      </aside>
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className=${`sticky top-0 z-20 backdrop-blur-md border-b px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 ${dark ? 'bg-[#0D0907]/80 border-white/10' : 'bg-[#FFFBF7]/85 border-orange-950/10'}`}>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <span className=${`px-3 py-1.5 rounded-full border ${surface}`}>📍 Sector 78, Noida</span>
+            <span className=${`px-3 py-1.5 rounded-full border ${surface}`}>🛡️ ${pref.foodMode}${pref.pureVegOnly ? ' • Pure Veg' : ''}</span>
+            <span className="px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 font-bold">💰 Wallet: ₹${wallet}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="/admin" className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#FF4D00] text-white">⚡ /admin</a>
+            <a href="/mobile-preview" className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-black">📱 Mobile Apps</a>
+            <button onClick=${() => setDark(!dark)} className=${`px-3 py-1.5 rounded-lg text-xs font-bold border ${surface}`}>${dark ? '☀️ Cream' : '🌙 Espresso'}</button>
+            <button onClick=${runOneClickDemo} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-white">▶ 1-Click Demo</button>
+            <button onClick=${handleLogout} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-500/15 text-red-500 border border-red-500/30">🚪 Logout</button>
+          </div>
+        </header>
+
+        <main className="p-6 max-w-7xl w-full mx-auto space-y-6">
+          ${tab === 'customer' && html`
+            <div className="space-y-6">
+              <div className="rounded-2xl p-6 bg-gradient-to-r from-[#FF4D00] via-[#FF7A00] to-[#FFB020] text-white shadow-xl">
+                <h1 className="text-2xl font-extrabold">Order together. Unlock kitchen batch savings.</h1>
+                <p className="text-white/85 text-sm mt-1">Logged in as <b>${session.userId}</b> • H3 Res-9 Sector 78 • ₹0 Gate Hub Drop</p>
+                <div className="mt-4 flex flex-wrap gap-2.5">
+                  <input value=${query} onChange=${e => setQuery(e.target.value)} placeholder="Search dish (e.g. Biryani, Jain Thali)..."
+                    className="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl bg-white text-stone-900 font-semibold text-sm outline-none" />
+                  <button onClick=${() => runSearch(custId, query)} className="px-4 py-2.5 rounded-xl bg-[#1A120E] text-white font-bold text-sm">🔍 Search</button>
+                  <button onClick=${async () => {
+                    const res = await api('/v1/ai/voice-order', 'POST', { userId: custId, voicePrompt: 'Join a Biryani wave under ₹270' });
+                    if (res.recommendedWave) { setMatchedWave(res.recommendedWave); showToast('🎙️ AI Matched: ' + res.recommendedWave.dish); }
+                  }} className="px-4 py-2.5 rounded-xl bg-white/20 text-white font-bold text-sm">🎙️ AI Agent</button>
+                  <button onClick=${async () => {
+                    if (!matchedWave) return showToast('Search a wave first');
+                    await api('/v1/whatsapp/webhook', 'POST', { phone: '9876543210', waveId: matchedWave.wave_id, dropMode: 'HUB_DROP' });
+                    showToast('💬 WhatsApp 1-Tap Join + UPI Intent created!');
+                    refreshAll();
+                  }} className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm">💬 WhatsApp 1-Tap</button>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  ${[
+                    ['🍽️ Both', { foodMode: 'BOTH', pureVegOnly: false, jain: false }],
+                    ['🟢 Veg', { foodMode: 'VEG', pureVegOnly: false, jain: false }],
+                    ['🛡️ Pure Veg Kitchen', { foodMode: 'VEG', pureVegOnly: true, jain: false }],
+                    ['✦ Jain', { foodMode: 'VEG', pureVegOnly: true, jain: true }],
+                    ['🔺 Non-Veg', { foodMode: 'NON_VEG', pureVegOnly: false, jain: false }],
+                  ].map(([lbl, p]) => html`
+                    <button key=${lbl} onClick=${() => savePref(p)} className=${`px-3 py-1 rounded-full text-xs font-bold ${pref.foodMode === p.foodMode && pref.pureVegOnly === p.pureVegOnly && pref.jain === p.jain ? 'bg-white text-[#FF4D00]' : 'bg-black/20 text-white'}`}>${lbl}</button>
+                  `)}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className=${`rounded-2xl border p-5 ${surface}`}>
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="font-extrabold text-base">Live H3 Discovery & Menu</h2>
+                    <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-orange-500/15 text-[#FF4D00]">${dishes.length} dishes</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    ${dishes.map(r => html`
+                      <div key=${r.itemId} className=${`rounded-2xl border overflow-hidden shadow-sm hover:shadow-md transition ${surface}`}>
+                        <div className="relative h-32 bg-gradient-to-br from-orange-100 to-amber-50 overflow-hidden">
+                          <img src=${DISH_IMAGES[r.itemId] || DEFAULT_DISH_IMG}
+                            onError=${e => { e.target.onerror = null; e.target.src = DEFAULT_DISH_IMG; }}
+                            alt=${r.name} className="w-full h-full object-cover" />
+                          <span className=${`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-white/95 shadow ${r.foodType === 'VEG' ? 'text-emerald-600' : 'text-red-600'}`}>
+                            ${r.foodType === 'VEG' ? '● VEG' : '▲ NON-VEG'}
+                          </span>
+                          <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-black/70 text-white">⏱️ ${r.maxThermalDecayMin}m</span>
+                        </div>
+                        <div className="p-3.5">
+                          <div className="font-extrabold text-sm">${r.name}</div>
+                          <div className=${`text-xs mt-0.5 ${subText}`}>${r.outletName} • <span className="text-amber-500 font-bold">${r.rating} ★</span></div>
+                          <div className="mt-3 flex justify-between items-center">
+                            <span className="font-extrabold text-base">₹${r.priceInr}</span>
+                            <button onClick=${() => joinWave('DOORSTEP')} className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#FC8019] to-[#E23744] text-white text-xs font-extrabold shadow-sm">+ Join Wave</button>
+                          </div>
+                        </div>
+                      </div>
+                    `)}
+                  </div>
+                </div>
+
+                <div className="space-y-5">
+                  <div className=${`rounded-2xl border-2 border-[#FF4D00]/50 p-5 ${surface}`}>
+                    <div className="flex justify-between items-center mb-3">
+                      <h2 className="font-extrabold text-base">🌊 Live Meal Wave Invitation</h2>
+                      <span className="mono px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-500">⏱️ ${countdown}</span>
+                    </div>
+                    ${matchedWave ? html`
+                      <div>
+                        <div className="font-extrabold text-lg">${matchedWave.participants.interested_count} neighbours ordering ${matchedWave.dish}</div>
+                        <div className=${`text-xs mt-1 ${subText}`}>${matchedWave.restaurant.name} • ₹${matchedWave.pricing_estimate.item_price_inr} • Est. Save <b className="text-emerald-500">₹${matchedWave.pricing_estimate.estimated_saving_inr}</b></div>
+                        <div className="w-full h-2.5 rounded-full bg-stone-200 dark:bg-white/10 overflow-hidden my-3">
+                          <div className="h-full bg-gradient-to-r from-[#FF4D00] to-emerald-500" style=${{ width: `${Math.min(100, Math.max(20, (matchedWave.participants.confirmed_count / 4) * 100))}%` }}></div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="flex items-center border border-stone-200 rounded-xl bg-stone-50 px-2 py-1 text-xs font-extrabold">
+                            <button onClick=${() => setQty(Math.max(1, qty - 1))} className="px-2">−</button>
+                            <span className="px-2">${qty}</span>
+                            <button onClick=${() => setQty(qty + 1)} className="px-2">+</button>
+                          </div>
+                          <button onClick=${() => joinWave('DOORSTEP', qty)} className="px-4 py-2 rounded-xl bg-[#FF4D00] text-white font-bold text-xs shadow-sm">Join Wave (₹20 Del)</button>
+                          <button onClick=${() => joinWave('HUB_DROP', qty)} className="px-4 py-2 rounded-xl bg-emerald-500 text-white font-bold text-xs shadow-sm">🏛️ Gate Hub Drop (₹0 Del)</button>
+                        </div>
+                      </div>
+                    ` : html`<p className=${`text-sm ${subText}`}>No active wave match yet.</p>`}
+                  </div>
+
+                  <div className=${`rounded-2xl border p-5 ${surface}`}>
+                    <h2 className="font-extrabold text-base mb-3">My Orders (${state.orders.length})</h2>
+                    <div className="space-y-2 max-h-56 overflow-auto">
+                      ${state.orders.map(o => html`
+                        <div key=${o.orderId} className=${`p-3 rounded-xl border ${inputCls} flex justify-between items-center text-xs`}>
+                          <div><b>${o.dishName}</b> (${o.dropMode}) ${o.lockerOtp ? `• OTP: ${o.lockerOtp}` : ''}<br/><span className=${subText}>Paid ₹${o.finalPayable} • Cashback ₹${o.cashbackInr || 0}</span></div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-full bg-orange-500/15 text-[#FF4D00] font-bold">${o.status}</span>
+                            <button onClick=${async () => { await api('/v1/support/tickets', 'POST', { orderId: o.orderId, userId: custId, issueType: 'ITEM_ISSUE', description: 'Customer support' }); showToast('🎫 Support Ticket Created'); refreshAll(); }} className="px-2 py-0.5 rounded border text-xs font-bold">🎫</button>
+                          </div>
+                        </div>
+                      `)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `}
+
+          ${tab === 'restaurant' && html`
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className=${`rounded-2xl border p-5 ${surface}`}>
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="font-extrabold text-base">👨‍🍳 KDS Consolidated Wave Batches</h2>
+                  <button onClick=${async () => { await api('/v1/restaurant/surplus-waves', 'POST', { outletId: 'out_paradise_78', itemId: 'itm_biryani', discountPct: 45 }); showToast('⚡ 45% Surplus Launched'); refreshAll(); }}
+                    className="px-3 py-1.5 rounded-lg bg-[#FF4D00] text-white text-xs font-bold">⚡ 45% Surplus</button>
+                </div>
+                <div className="space-y-3">
+                  ${state.waves.map(w => html`
+                    <div key=${w.waveId} className=${`p-3.5 rounded-xl border ${inputCls}`}>
+                      <div className="flex justify-between"><b>${w.waveId}</b><span className="text-xs text-[#FF4D00] font-bold">${w.status}</span></div>
+                      <div className=${`text-xs my-1 ${subText}`}>${w.dishName} • Qty: ${w.members.length}</div>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        ${['accept', 'preparing', 'ready'].map(act => html`<button key=${act} onClick=${async () => { await api(`/v1/kds/waves/${w.waveId}/${act}`, 'POST', {}); showToast(`KDS ${act}`); refreshAll(); }} className=${`px-2.5 py-1 rounded text-white text-xs font-bold ${act === 'ready' ? 'bg-emerald-600' : 'bg-[#FF4D00]'}`}>${act.toUpperCase()}</button>`)}
+                        <button onClick=${async () => { await api(`/v1/kds/waves/${w.waveId}/oos`, 'POST', { itemId: w.itemId }); showToast('Item OOS — Auto-Refunded'); refreshAll(); }} className="px-2.5 py-1 rounded bg-red-100 text-red-600 text-xs font-bold">OOS</button>
+                      </div>
+                    </div>
+                  `)}
+                </div>
+              </div>
+              <div className=${`rounded-2xl border p-5 ${surface} space-y-3`}>
+                <h2 className="font-extrabold text-base">🏪 Online Onboarding & ₹20/Order Invoice</h2>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input value=${onbForm.restaurantName} onChange=${e => setOnbForm({ ...onbForm, restaurantName: e.target.value })} placeholder="Restaurant Name" className=${`px-3 py-2 rounded-xl border text-xs ${inputCls}`} />
+                  <input value=${onbForm.ownerName} onChange=${e => setOnbForm({ ...onbForm, ownerName: e.target.value })} placeholder="Owner Name" className=${`px-3 py-2 rounded-xl border text-xs ${inputCls}`} />
+                </div>
+                <button onClick=${async () => {
+                  const d = await api('/v1/restaurant/onboarding/draft', 'POST', onbForm);
+                  await api(`/v1/restaurant/onboarding/${d.caseId}/activate`, 'POST', { acceptedCommercialTerms: true, payOnboardingFee: true });
+                  showToast('🏪 Restaurant Onboarded & Activated!'); refreshAll();
+                }} className="px-4 py-2 rounded-xl bg-[#FF4D00] text-white text-xs font-bold">Save Draft, Accept ₹20/Order & Activate</button>
+                <hr className="border-stone-200" />
+                <button onClick=${async () => setInvoice(await api('/v1/restaurant/out_paradise_78/invoice?includeOnboarding=true'))} className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Load Paradise Biryani Monthly Invoice</button>
+                ${invoice && html`<div className="text-xs p-3.5 rounded-xl border bg-emerald-50 border-emerald-200 text-stone-800">Eligible Orders: <b>${invoice.eligibleOrderCount}</b> × ₹${invoice.activeRateInr} = <b className="text-emerald-700">₹${invoice.usageRentalSubtotalInr}</b> (Onboarding: ₹${invoice.oneTimeOnboardingFeeInr})</div>`}
+              </div>
+            </div>
+          `}
+
+          ${tab === 'rider' && html`
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className=${`rounded-2xl border p-4 ${surface}`}><div className=${`text-xs ${subText}`}>Active Routes</div><div className="text-2xl font-extrabold text-[#FF4D00]">${state.routes.length}</div></div>
+                <div className=${`rounded-2xl border p-4 ${surface}`}><div className=${`text-xs ${subText}`}>IoT Thermal Crate</div><div className="text-2xl font-extrabold text-emerald-600">66.2°C</div></div>
+                <div className=${`rounded-2xl border p-4 ${surface}`}><div className=${`text-xs ${subText}`}>Route Density Payout</div><div className="text-2xl font-extrabold text-amber-600">₹685</div></div>
+              </div>
+              <div className=${`rounded-2xl border p-5 ${surface}`}>
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+                  <h2 className="font-extrabold text-base">🛵 Active Delivery Routes & PoD Verification</h2>
+                  <input value=${lockerOtpInput} onChange=${e => setLockerOtpInput(e.target.value)} placeholder="Optional 6-Digit Locker OTP..." className=${`px-3 py-1.5 rounded-xl border text-xs ${inputCls}`} />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${state.routes.map(r => html`
+                    <div key=${r.routeId} className=${`p-4 rounded-xl border ${inputCls}`}>
+                      <div className="flex justify-between"><b>Route ${r.routeId} (${r.mode})</b><span className="text-xs text-emerald-600 font-bold">🌡️ ${r.crateTempCelsius}°C</span></div>
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        ${r.stops.flatMap(s => s.orderIds.map(oid => html`<button key=${oid} onClick=${async () => { await api(`/v1/orders/${oid}/verify-pod`, 'POST', lockerOtpInput ? { lockerOtp: lockerOtpInput } : { qrSeal: `QR_${oid}` }); showToast('PoD Verified & ₹20 Metered!'); refreshAll(); }} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">✓ Verify PoD (${oid})</button>`))}
+                      </div>
+                    </div>
+                  `)}
+                </div>
+              </div>
+            </div>
+          `}
+
+          ${tab === 'admin' && html`
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                ${[['Waves', state.waves.length], ['Orders', state.orders.length], ['₹20/Order Rev', `₹${rentalRev}`], ['Cashback Pool', `₹${cbTotal.toFixed(1)}`]].map(([k, v]) => html`
+                  <div key=${k} className=${`rounded-2xl border p-4 ${surface}`}><div className=${`text-xs ${subText}`}>${k}</div><div className="text-2xl font-extrabold mt-1">${v}</div></div>
+                `)}
+              </div>
+              <a href="/admin" className="inline-block px-5 py-3 rounded-xl bg-[#FF4D00] text-white font-extrabold text-sm">Open Full Dedicated Admin Command Center (/admin) →</a>
+            </div>
+          `}
+        </main>
+      </div>
+      ${toastMsg && html`<div className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl bg-[#1A120E] text-white font-bold text-sm shadow-2xl border border-[#FF4D00]">${toastMsg}</div>`}
+    </div>
+  `;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);
+</script>
+</body>
+</html>
