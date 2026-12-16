@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { NomNomEngine } from '../services/commerce-api/src/engine.mjs';
-import { createServer } from '../services/commerce-api/src/server.mjs';
-import { toBecknSearchResponse } from '../services/ondc-adapter/src/index.mjs';
+import { NomNomEngine } from '../backend/api/src/engine.mjs';
+import { createServer } from '../backend/api/src/server.mjs';
+import { toBecknSearchResponse } from '../backend/ondc/src/index.mjs';
 
 console.log('Running Nom Nom E2E Acceptance Suite (AC-001 to AC-007)...');
 
@@ -170,6 +170,17 @@ assert.equal(eng.adminUsers.has('ops_2'), false);
 eng.deleteUser('cust_5');
 assert.equal(eng.users.has('cust_5'), false);
 
+// Saved Addresses with H3 Res-9 Mapping (FR-003) & BRL-026 Thermal Split
+const addr = eng.addAddress('cust_A', { label: 'Sector 78 Tower C', isHubDropEligible: true });
+assert.ok(addr.addressId && addr.h3Res9);
+
+const friesWave = eng.createWave({ outletId: 'out_paradise_78', itemId: 'itm_fries', h3Cell: '893da10b4c7ffff' });
+eng.joinAndCheckout({ waveId: friesWave.waveId, userId: 'cust_A', dropMode: 'DOORSTEP', idempotencyKey: 'fries_1' });
+eng.joinAndCheckout({ waveId: friesWave.waveId, userId: 'cust_2', dropMode: 'DOORSTEP', idempotencyKey: 'fries_2' });
+eng.closeWave(friesWave.waveId);
+const friesReady = eng.kdsAction(friesWave.waveId, 'ready');
+assert.equal(friesReady.route.thermalSplitApplied, true, 'BRL-026 must split 19m route exceeding 12m Fries cap');
+
 // IoT Thermal Crate Telemetry Alert (< 55°C triggers alert)
 const iotOk = eng.recordThermalTelemetry(readyRes.route.routeId, { tempCelsius: 62.0 });
 assert.equal(iotOk.thermalAlert, false);
@@ -181,25 +192,239 @@ const srv = createServer();
 await new Promise((resolve) => srv.listen(0, resolve));
 const port = srv.address().port;
 const html = await fetch(`http://localhost:${port}/`).then((r) => r.text());
-assert.ok(html.includes('NOM NOM') && html.includes('1-Click Demo'));
-const adminHtml = await fetch(`http://localhost:${port}/admin`).then((r) => r.text());
-assert.ok(adminHtml.includes('NOM NOM ADMIN'));
-const mobHtml = await fetch(`http://localhost:${port}/mobile-preview`).then((r) => r.text());
-assert.ok(mobHtml.includes('Customer App (Flutter Mirror)'));
+assert.ok(html.includes('<div id="root"></div>') && html.includes('nomnom_logo.png'));
+const assetMatch = html.match(/\/assets\/[^"']+\.js/);
+assert.ok(assetMatch, 'Built React bundle must be referenced');
+const assetRes = await fetch(`http://localhost:${port}${assetMatch[0]}`);
+assert.equal(assetRes.status, 200);
+const bundleJs = await assetRes.text();
+assert.ok(bundleJs.includes('Restaurant Partner Login') && bundleJs.includes('Delivery Partner Login') && bundleJs.includes('Nom Nom Ops'));
+const logoRes = await fetch(`http://localhost:${port}/images/nomnom_logo.png`);
+assert.equal(logoRes.status, 200);
+for (const spaRoute of ['/admin', '/restaurant', '/rider', '/mobile-preview']) {
+  const res = await fetch(`http://localhost:${port}${spaRoute}`);
+  assert.equal(res.status, 200);
+}
 const ondcSearch = await fetch(`http://localhost:${port}/ondc/search`, { method: 'POST', body: '{}' }).then((r) => r.json());
 assert.equal(ondcSearch.context.action, 'on_search');
 const otpSend = await fetch(`http://localhost:${port}/v1/auth/otp/send`, { method: 'POST', body: JSON.stringify({ phone: '9876543210' }) }).then((r) => r.json());
 assert.equal(otpSend.otpSent, true);
+assert.ok(otpSend.devOtpHint && otpSend.devOtpHint.length === 4);
+
+// Reject wrong OTP
+const badVerify = await fetch(`http://localhost:${port}/v1/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9876543210', otp: '0000' }),
+});
+assert.equal(badVerify.status, 400);
+
+// Accept dynamic OTP
+const goodVerify = await fetch(`http://localhost:${port}/v1/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9876543210', otp: otpSend.devOtpHint, name: 'Aarav', consentAccepted: true }),
+}).then((r) => r.json());
+assert.ok(goodVerify.sessionToken && goodVerify.user.name === 'Aarav');
+
+// Guest discovery without login (Swiggy/Zomato landing page)
+const guestSearch = await fetch(`http://localhost:${port}/v1/discovery/search?userId=guest&query=`).then((r) => r.json());
+assert.ok(Array.isArray(guestSearch.results) && guestSearch.results.length >= 3);
 const logoutRes = await fetch(`http://localhost:${port}/v1/auth/logout`, { method: 'POST', body: JSON.stringify({ userId: 'cust_A' }) }).then((r) => r.json());
 assert.equal(logoutRes.loggedOut, true);
 const admHttp = await fetch(`http://localhost:${port}/v1/admin/login`, { method: 'POST', body: JSON.stringify({ adminId: 'super_admin', pin: '1234' }) }).then((r) => r.json());
 assert.equal(admHttp.role, 'SUPER_ADMIN');
 const stateHttp = await fetch(`http://localhost:${port}/v1/state`).then((r) => r.json());
-assert.ok(Array.isArray(stateHttp.users) && Array.isArray(stateHttp.outlets) && Array.isArray(stateHttp.adminUsers));
+assert.ok(Array.isArray(stateHttp.users) && Array.isArray(stateHttp.outlets) && Array.isArray(stateHttp.adminUsers) && Array.isArray(stateHttp.onboardingCases) && Array.isArray(stateHttp.riders));
 const imgRes = await fetch(`http://localhost:${port}/images/paneer_biryani.jpg`);
 assert.equal(imgRes.status, 200);
 const health = await fetch(`http://localhost:${port}/health`).then((r) => r.json());
 assert.equal(health.status, 'ok');
+
+// New README v10.0 differentiators: Feast Cart, MealPass, Hot-Zones, Steel-Tiffin, & IoT <55C Auto-Refund
+const hotZones = await fetch(`http://localhost:${port}/v1/hot-zones`).then((r) => r.json());
+assert.ok(hotZones.waves.length > 0 && hotZones.waves[0].dineInPriceParity === true && hotZones.waves[0].etaMinutes === 10);
+
+const feast = await fetch(`http://localhost:${port}/v1/feast-cart/checkout`, {
+  method: 'POST',
+  body: JSON.stringify({
+    userId: 'cust_A',
+    dropMode: 'HUB_DROP',
+    steelTiffinOptIn: true,
+    items: [
+      { outletId: 'out_paradise_78', itemId: 'itm_paneer_biryani', qty: 1 },
+      { outletId: 'out_satvik_78', itemId: 'itm_jain_thali', qty: 1 },
+    ],
+  }),
+}).then((r) => r.json());
+assert.equal(feast.outletsCount, 2);
+assert.equal(feast.order.deliveryFee, 0);
+assert.equal(feast.order.packagingFee, 0);
+assert.equal(feast.steelTiffin.issued, 1);
+
+const retTiffin = await fetch(`http://localhost:${port}/v1/steel-tiffin/return`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', count: 1 }),
+}).then((r) => r.json());
+assert.equal(retTiffin.returned, 1);
+
+const mp = await fetch(`http://localhost:${port}/v1/mealpass/subscribe`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', planType: 'WEEKDAY_LUNCH', slotTime: '13:05' }),
+}).then((r) => r.json());
+assert.equal(mp.pricePerMealInr, 99);
+assert.equal(mp.status, 'ACTIVE');
+
+// IoT <55C Auto-Refund test on seeded route
+const stateBeforeIot = await fetch(`http://localhost:${port}/v1/state`).then((r) => r.json());
+if (stateBeforeIot.routes.length > 0) {
+  const testRouteId = stateBeforeIot.routes[0].routeId;
+  const iotRes = await fetch(`http://localhost:${port}/v1/iot/thermal-reading`, {
+    method: 'POST',
+    body: JSON.stringify({ routeId: testRouteId, tempCelsius: 51.0 }),
+  }).then((r) => r.json());
+  assert.equal(iotRes.thermalAlert, true);
+}
+// Swiggy/Zomato Parity: Promo Coupons, Order Star Rating, Rider Duty & Instant UPI Payout
+const couponRes = await fetch(`http://localhost:${port}/v1/coupons/apply`, {
+  method: 'POST',
+  body: JSON.stringify({ code: 'NOMNOM50', amountInr: 260 }),
+}).then((r) => r.json());
+assert.equal(couponRes.discountInr, 50);
+
+const rateRes = await fetch(`http://localhost:${port}/v1/orders/${feast.order.orderId}/rate`, {
+  method: 'POST',
+  body: JSON.stringify({ stars: 5, review: 'Fresh & hot', userId: 'cust_A' }),
+}).then((r) => r.json());
+assert.equal(rateRes.rating, 5);
+
+const dutyRes = await fetch(`http://localhost:${port}/v1/rider/duty`, {
+  method: 'POST',
+  body: JSON.stringify({ riderId: 'rider_ravi_78', status: 'ON_DUTY' }),
+}).then((r) => r.json());
+assert.equal(dutyRes.status, 'ON_DUTY');
+
+const riderRegRes = await fetch(`http://localhost:${port}/v1/rider/register`, {
+  method: 'POST',
+  body: JSON.stringify({ name: 'Vikram Rider', phone: '9876543211', vehicleType: 'EV Scooter', licenseNo: 'DL-2026', upiId: 'vikram@okaxis' }),
+}).then((r) => r.json());
+assert.ok(riderRegRes.riderId && riderRegRes.kycStatus === 'VERIFIED');
+
+const riderPatchRes = await fetch(`http://localhost:${port}/v1/admin/riders/${riderRegRes.riderId}`, {
+  method: 'PATCH',
+  body: JSON.stringify({ kycStatus: 'SUSPENDED', actor: 'ops_admin' }),
+}).then((r) => r.json());
+assert.equal(riderPatchRes.kycStatus, 'SUSPENDED');
+
+const riderDelRes = await fetch(`http://localhost:${port}/v1/admin/riders/${riderRegRes.riderId}`, {
+  method: 'DELETE',
+  body: JSON.stringify({ actor: 'ops_admin' }),
+}).then((r) => r.json());
+assert.equal(riderDelRes.deleted, true);
+
+const payRes = await fetch(`http://localhost:${port}/v1/rider/payout`, {
+  method: 'POST',
+  body: JSON.stringify({ riderId: 'rider_ravi_78', amountInr: 685, upiId: 'ravi@okaxis' }),
+}).then((r) => r.json());
+assert.equal(payRes.status, 'SETTLED_INSTANT_UPI');
+
+// Strict GPS nearby restaurant filtering (5 km radius)
+const noidaNearby = await fetch(`http://localhost:${port}/v1/discovery/search?userId=guest&lat=28.5672&lon=77.3881&radiusKm=5`).then((r) => r.json());
+assert.ok(noidaNearby.results.length >= 3 && noidaNearby.results[0].distanceKm <= 5);
+const blrNearby = await fetch(`http://localhost:${port}/v1/discovery/search?userId=guest&lat=13.0358&lon=77.5970&radiusKm=5`).then((r) => r.json());
+assert.equal(blrNearby.results.length, 0);
+
+// Swiggy/Zomato style Partner OTP & Email Admin Login
+const riderOtpSend = await fetch(`http://localhost:${port}/v1/auth/otp/send`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9876543210' }),
+}).then((r) => r.json());
+const riderOtpVerify = await fetch(`http://localhost:${port}/v1/rider/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9876543210', otp: riderOtpSend.devOtpHint }),
+}).then((r) => r.json());
+assert.equal(riderOtpVerify.rider.riderId, 'rider_ravi_78');
+
+const restOtpSend = await fetch(`http://localhost:${port}/v1/auth/otp/send`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9811111111' }),
+}).then((r) => r.json());
+const restOtpVerify = await fetch(`http://localhost:${port}/v1/restaurant/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ phone: '9811111111', otp: restOtpSend.devOtpHint }),
+}).then((r) => r.json());
+assert.equal(restOtpVerify.outlet.outletId, 'out_paradise_78');
+
+const adminEmailRes = await fetch(`http://localhost:${port}/v1/admin/login`, {
+  method: 'POST',
+  body: JSON.stringify({ identifier: 'super@nomnom.in', pin: '1234' }),
+}).then((r) => r.json());
+assert.equal(adminEmailRes.adminId, 'super_admin');
+
+const adminOtpSend = await fetch(`http://localhost:${port}/v1/admin/auth/otp/send`, {
+  method: 'POST',
+  body: JSON.stringify({ identifier: 'super@nomnom.in' }),
+}).then((r) => r.json());
+const adminOtpVerify = await fetch(`http://localhost:${port}/v1/admin/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ identifier: 'super@nomnom.in', otp: adminOtpSend.devOtpHint }),
+}).then((r) => r.json());
+assert.equal(adminOtpVerify.adminId, 'super_admin');
+
+const quickOrderRes = await fetch(`http://localhost:${port}/v1/orders/quick-wave`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', outletId: 'out_paradise_78', itemId: 'itm_paneer_biryani', qty: 1, dropMode: 'HUB_DROP' }),
+}).then((r) => r.json());
+assert.ok(quickOrderRes.orderId && quickOrderRes.itemId === 'itm_paneer_biryani');
+
+const photoTicketRes = await fetch(`http://localhost:${port}/v1/support/tickets`, {
+  method: 'POST',
+  body: JSON.stringify({
+    orderId: quickOrderRes.orderId,
+    userId: 'cust_A',
+    issueType: 'ITEM_ISSUE',
+    description: 'Spilled item photo',
+    photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+  }),
+}).then((r) => r.json());
+assert.ok(photoTicketRes.ticketId && photoTicketRes.photoDataUrl.startsWith('data:image/jpeg'));
+
+await fetch(`http://localhost:${port}/v1/auth/otp/verify`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', phone: '9999000001', consentAccepted: true }),
+});
+const profPatchRes = await fetch(`http://localhost:${port}/v1/users/profile`, {
+  method: 'PATCH',
+  body: JSON.stringify({ userId: 'cust_A', name: 'Pavan Kumar', email: 'pavan@nomnom.in', defaultDropMode: 'HUB_DROP' }),
+}).then((r) => r.json());
+assert.equal(profPatchRes.name, 'Pavan Kumar');
+
+// AI Module E2E Checks: Insights, Demand Forecast, Dish Cluster, MCP Tools, BRL-004 Executor & Bilingual Chatbot
+const aiInsights = await fetch(`http://localhost:${port}/v1/ai/insights`).then((r) => r.json());
+assert.ok(aiInsights.forecast && Array.isArray(aiInsights.mcpTools) && aiInsights.mcpTools.length >= 4);
+
+const aiCluster = await fetch(`http://localhost:${port}/v1/ai/dish-cluster?dish=Paneer%20Biryani`).then((r) => r.json());
+assert.equal(aiCluster.cluster, 'biryani');
+
+const aiExecBlocked = await fetch(`http://localhost:${port}/v1/ai/voice-order/execute`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', waveId, itemId: 'itm_biryani', confirmedUpi: false }),
+}).then((r) => r.json());
+assert.equal(aiExecBlocked.executed, false);
+assert.equal(aiExecBlocked.status, 'AWAITING_HUMAN_UPI_CONFIRMATION');
+
+const chatEn = await fetch(`http://localhost:${port}/v1/ai/chat`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', message: 'Best coupons', lang: 'en' }),
+}).then((r) => r.json());
+assert.equal(chatEn.lang, 'en');
+assert.equal(chatEn.intent, 'COUPONS');
+
+const chatHi = await fetch(`http://localhost:${port}/v1/ai/chat`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', message: 'Mera order kahan hai?', lang: 'hinglish' }),
+}).then((r) => r.json());
+assert.equal(chatHi.lang, 'hinglish');
+assert.equal(chatHi.intent, 'ORDER_TRACK');
+
 srv.close();
 
 console.log('ALL NOM NOM E2E ACCEPTANCE TESTS PASSED!');

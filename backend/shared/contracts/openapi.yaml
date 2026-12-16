@@ -1,0 +1,123 @@
+openapi: 3.1.0
+info:
+  title: Nom Nom Hyperlocal Meal Wave & Commerce API
+  version: 10.0.0
+  description: |
+    Unified REST & WebSocket contract consumed by In-House Web Portals (Customer, KDS, Rider, RBAC Admin)
+    and External Native Mobile Apps (Android Kotlin/Compose & iOS Swift/SwiftUI).
+    Covers Preference-Led Discovery, H3 Meal Waves, Retroactive Tier Cashback, 500m Corridor Feast Cart,
+    MealPass Subscriptions, Zero-Plastic Steel-Tiffin Mesh, IoT 60-Sec Auto-Refunds & ₹20/Order Billing.
+servers:
+  - url: http://localhost:4000
+    description: Local Development Server
+  - url: https://api.nomnom.in
+    description: Production API Gateway
+paths:
+  /health:
+    get:
+      summary: Service health check
+      responses:
+        '200': { description: Healthy }
+  /v1/auth/otp/send:
+    post:
+      summary: Send mobile OTP
+      responses:
+        '200': { description: OTP dispatched }
+  /v1/auth/otp/verify:
+    post:
+      summary: Verify OTP and capture DPDP 2023 consent
+      responses:
+        '200': { description: Authenticated session }
+  /v1/preferences:
+    put:
+      summary: Set mandatory Veg / Non-Veg / Both & Pure-Veg Kitchen Shield
+      responses:
+        '200': { description: Preferences persisted }
+  /v1/discovery/search:
+    get:
+      summary: Sub-50ms preference-filtered dish search with True-Menu Price Parity
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: query
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Filtered dishes with dine-in price parity }
+  /v1/waves/match:
+    get:
+      summary: Match active or anchor Meal Waves in H3 Res-9 cell (zero peer PII)
+      responses:
+        '200': { description: Active or proposed wave invitation }
+  /v1/waves/{waveId}/join:
+    post:
+      summary: Opt-in to Meal Wave (Doorstep or ₹0 Gate Hub Drop) with idempotency key
+      parameters:
+        - name: waveId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Joined wave & pending hold created }
+  /v1/waves/{waveId}/close:
+    post:
+      summary: Close wave and trigger retroactive Tier 2/3 cashback settlement
+      parameters:
+        - name: waveId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Wave closed and cashback credited }
+  /v1/feast-cart/checkout:
+    post:
+      summary: Multi-Restaurant Feast Cart (up to 3 corridor outlets <=500m, 1 delivery fee, Steel-Tiffin opt-in)
+      responses:
+        '201': { description: Feast Cart order confirmed }
+  /v1/mealpass/subscribe:
+    post:
+      summary: Subscribe to recurring MealPass / Tiffin Wave (₹0 Gate Hub Drop)
+      responses:
+        '201': { description: Subscription active }
+  /v1/hot-zones:
+    get:
+      summary: List 10-minute Hot-Zone pre-staged micro-waves in H3 Res-9 cell
+      responses:
+        '200': { description: Pre-staged waves }
+  /v1/steel-tiffin/return:
+    post:
+      summary: Record reusable steel dabba return on hub drop
+      responses:
+        '200': { description: Return recorded }
+  /v1/kds/waves/{waveId}/ticket:
+    get:
+      summary: Consolidated KDS batch ticket + participant QR packing breakdown
+      parameters:
+        - name: waveId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Batch ticket }
+  /v1/orders/{orderId}/verify-pod:
+    post:
+      summary: Verify 6-digit OTP / QR Proof of Delivery & trigger ₹20/order ledger metering
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Order fulfilled & metered }
+  /v1/iot/thermal-reading:
+    post:
+      summary: Ingest IoT crate temperature; auto-refunds affected orders in 60s if < 55°C
+      responses:
+        '200': { description: Telemetry recorded }
+  /v1/admin/pricing-plans:
+    post:
+      summary: Create effective-dated merchant pricing plan (e.g. ₹20/order)
+      responses:
+        '201': { description: Plan versioned }

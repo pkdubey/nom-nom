@@ -1,7 +1,25 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Node & Frontend Build
 node_modules/
-data/
-.next/
+frontend/dist/
 dist/
+.next/
+.turbo/
+coverage/
+
+# Runtime Data, Logs & Secrets
+data/
+*.log
 .env
+.env.local
+
+# OS Artifacts
+.DS_Store
+Thumbs.db

@@ -1,7 +1,7 @@
 .PHONY: dev-up db-migrate db-seed test
 
 dev-up:
-	node services/commerce-api/src/server.mjs
+	node backend/api/src/server.mjs
 
 db-migrate:
 	@echo "Applying SQL migrations from infra/db/migrations/001_init.sql..."

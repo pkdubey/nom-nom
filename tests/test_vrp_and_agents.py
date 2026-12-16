@@ -3,9 +3,9 @@ import os
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-sys.path.insert(0, os.path.join(ROOT, 'services', 'routing-vrp'))
-sys.path.insert(0, os.path.join(ROOT, 'services', 'ai-ripple'))
-sys.path.insert(0, os.path.join(ROOT, 'services', 'ai-agents'))
+sys.path.insert(0, os.path.join(ROOT, 'backend', 'routing'))
+sys.path.insert(0, os.path.join(ROOT, 'backend', 'ai', 'ripple'))
+sys.path.insert(0, os.path.join(ROOT, 'backend', 'ai', 'agents'))
 
 from solver.cvrptw import plan_wave_route
 from solver.valhalla_client import is_corridor_compatible

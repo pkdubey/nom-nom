@@ -1,0 +1,25 @@
+# Nom Nom Platform — Python Backend, AI, VRP & FastAPI Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core Web API & Validation
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+httpx>=0.27.0
+
+# Database & Spatial Persistence
+sqlalchemy>=2.0.35
+asyncpg>=0.30.0
+redis>=5.2.0
+geoalchemy2>=0.15.2
+
+# Routing & Thermal-Decay VRP Solver
+ortools>=9.11.4210
+numpy>=1.26.0
+
+# AI Ripple Demand Forecasting & Agentic AI
+lightgbm>=4.5.0
+scikit-learn>=1.5.0
+
+# Testing
+pytest>=8.3.0
