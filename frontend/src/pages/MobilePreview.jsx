@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, DISH_IMAGES, DEFAULT_DISH_IMG } from '../api/client.js';
 import { useLiveLocation } from '../hooks/useLiveLocation.js';
+import SiteFooter from '../components/SiteFooter.jsx';
 
 export default function MobilePreview() {
   const [dishes, setDishes] = useState([]);
@@ -138,6 +139,7 @@ export default function MobilePreview() {
           </div>
         </div>
       </div>
+      <SiteFooter onSocialClick={(m) => { setToast(m); setTimeout(() => setToast(''), 2500); }} />
       {toast && <div className="fixed bottom-6 right-6 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
     </div>
   );
