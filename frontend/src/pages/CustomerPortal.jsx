@@ -66,6 +66,14 @@ export default function CustomerPortal() {
     try { return JSON.parse(localStorage.getItem('nn_favs') || '[]'); } catch { return []; }
   });
   const [riderTip, setRiderTip] = useState(0);
+  const [scheduledSlot, setScheduledSlot] = useState('ASAP');
+  const [contactlessDrop, setContactlessDrop] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [topupAmount, setTopupAmount] = useState(250);
+  const [customizingDish, setCustomizingDish] = useState(null);
+  const [custPortion, setCustPortion] = useState('Regular');
+  const [custSpice, setCustSpice] = useState('Medium');
+  const [custAddons, setCustAddons] = useState([]);
   const [ratingModalOrder, setRatingModalOrder] = useState(null);
   const [rateStars, setRateStars] = useState(5);
   const [rateReview, setRateReview] = useState('Hot & fresh delivery!');
@@ -260,13 +268,16 @@ export default function CustomerPortal() {
     refreshAll(authUser || 'guest', mode, pv, jain);
   };
 
-  const addToCart = (dish) => {
+  const addToCart = (dish, custom = null) => {
+    const extraInr = custom ? custom.extraInr || 0 : 0;
+    const finalPrice = (dish.priceInr || 0) + extraInr;
+    const label = custom ? `${dish.name} (${custom.portion}, ${custom.spice}${custom.addons?.length ? `, +${custom.addons.join(', ')}` : ''})` : dish.name;
     setCart((prev) => {
-      const existing = prev.find((c) => c.itemId === dish.itemId);
-      if (existing) return prev.map((c) => (c.itemId === dish.itemId ? { ...c, qty: c.qty + 1 } : c));
-      return [...prev, { outletId: dish.outletId, itemId: dish.itemId, name: dish.name, outletName: dish.outletName, priceInr: dish.priceInr, qty: 1 }];
+      const existing = !custom && prev.find((c) => c.itemId === dish.itemId && !c.customizations);
+      if (existing) return prev.map((c) => (c.itemId === dish.itemId && !c.customizations ? { ...c, qty: c.qty + 1 } : c));
+      return [...prev, { outletId: dish.outletId, itemId: dish.itemId, name: label, outletName: dish.outletName, priceInr: finalPrice, qty: 1, customizations: custom }];
     });
-    showToast(`🛒 Added ${dish.name} to Cart`);
+    showToast(`🛒 Added ${label} to Cart`);
   };
 
   const updateCartQty = (itemId, delta) => {
@@ -312,6 +323,10 @@ export default function CustomerPortal() {
           dropMode: cartDropMode,
           paymentMethod,
           couponCode: appliedCoupon?.code,
+          scheduledSlot,
+          contactlessDrop,
+          customizations: item.customizations || null,
+          riderTip: created.length === 0 ? riderTip : 0,
         });
         created.push(ord);
       }
@@ -530,6 +545,29 @@ export default function CustomerPortal() {
                     <button onClick={() => setCartDropMode('DOORSTEP')} className={`py-2 px-3 rounded-xl border font-bold ${cartDropMode === 'DOORSTEP' ? 'bg-orange-50 border-[#F97316] text-[#F97316]' : 'bg-white text-stone-600'}`}>
                       🛵 Doorstep (₹20)
                     </button>
+                  </div>
+
+                  {/* Scheduled Delivery + Contactless Leave-at-Door */}
+                  <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-2">
+                    <div className="flex justify-between items-center">
+                      <span className="font-extrabold text-stone-800">🕒 Delivery Schedule</span>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 cursor-pointer">
+                        <input type="checkbox" checked={contactlessDrop} onChange={(e) => setContactlessDrop(e.target.checked)} />
+                        🚪 Leave at Door (Contactless)
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['ASAP', 'Today 1:00 PM', 'Today 8:00 PM', 'Tomorrow 1:00 PM'].map((slot) => (
+                        <button
+                          key={slot}
+                          type="button"
+                          onClick={() => setScheduledSlot(slot)}
+                          className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold ${scheduledSlot === slot ? 'brand-grad text-white border-transparent' : 'bg-white border-stone-200 text-stone-700'}`}
+                        >
+                          {slot === 'ASAP' ? '⚡ ASAP (25m)' : slot}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <input
@@ -1186,7 +1224,13 @@ export default function CustomerPortal() {
                 >
                   📦 Orders <span className="px-1.5 py-0.2 rounded-full bg-[#F97316] text-white font-extrabold">{myOrders.length}</span>
                 </button>
-                <span className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] font-extrabold whitespace-nowrap shrink-0">Wallet: ₹{walletBal}</span>
+                <button
+                  onClick={() => { if (!requireAuth()) return; setWalletModalOpen(true); }}
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#16A34A] font-extrabold whitespace-nowrap shrink-0"
+                  title="Top up Nom Nom Wallet"
+                >
+                  Wallet: ₹{walletBal} +
+                </button>
                 <div className="relative shrink-0">
                   <button
                     onClick={() => setAcctMenuOpen(!acctMenuOpen)}
@@ -1591,7 +1635,17 @@ export default function CustomerPortal() {
                               <button onClick={() => updateCartQty(r.itemId, 1)} className="px-2.5 py-1.5">+</button>
                             </div>
                           ) : (
-                            <button onClick={() => addToCart(r)} className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-[#16A34A] text-xs font-extrabold hover:bg-emerald-100">+ Add</button>
+                            <button
+                              onClick={() => {
+                                setCustomizingDish(r);
+                                setCustPortion('Regular');
+                                setCustSpice('Medium');
+                                setCustAddons([]);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-[#16A34A] text-xs font-extrabold hover:bg-emerald-100"
+                            >
+                              + Add
+                            </button>
                           );
                         })()}
                         <button onClick={() => openCheckoutForDish(r)} className="px-3 py-1.5 rounded-xl brand-grad text-white text-xs font-extrabold">Order Now</button>
@@ -1769,6 +1823,20 @@ export default function CustomerPortal() {
                               🔁 Reorder
                             </button>
                             <button onClick={() => { setRatingModalOrder(o); setRateStars(o.rating || 5); setRateReview('Hot & fresh delivery!'); }} className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 font-bold text-xs">{o.rating ? `★${o.rating}` : '★ Rate'}</button>
+                            {['CONFIRMED', 'CONFIRMED_IN_WAVE', 'PENDING_WAVE_CLOSE'].includes(normalizedStatus) && (
+                              <button
+                                onClick={async () => {
+                                  try {
+                                    const res = await api(`/v1/orders/${o.orderId}/cancel`, 'POST', { userId: authUser, reason: 'Customer cancelled' });
+                                    showToast(`💸 Cancelled! ₹${res.refundAmount} refunded to Wallet`);
+                                    refreshAll(authUser);
+                                  } catch (e) { showToast(`⚠️ ${e.message}`); }
+                                }}
+                                className="px-2 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 font-bold text-xs"
+                              >
+                                ✕ Cancel
+                              </button>
+                            )}
                           </div>
                         </div>
                         <div className="grid grid-cols-4 gap-1 pt-1">
@@ -2083,6 +2151,116 @@ export default function CustomerPortal() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {customizingDish && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-stone-200">
+            <div className="flex justify-between items-center">
+              <div>
+                <h3 className="font-black text-base text-stone-900">Customize {customizingDish.name}</h3>
+                <p className="text-[11px] text-stone-500">{customizingDish.outletName} • Base ₹{customizingDish.priceInr}</p>
+              </div>
+              <button onClick={() => setCustomizingDish(null)} className="px-2.5 py-1 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <div className="font-extrabold text-stone-700 mb-1.5">Portion Size</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[{ k: 'Regular', add: 0 }, { k: 'Large', add: 60 }].map((p) => (
+                    <button key={p.k} onClick={() => setCustPortion(p.k)} className={`py-2 px-3 rounded-xl border font-bold ${custPortion === p.k ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-white border-stone-200'}`}>
+                      {p.k} {p.add > 0 ? `(+₹${p.add})` : '(Base)'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="font-extrabold text-stone-700 mb-1.5">Spice Level</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {['Mild', 'Medium', 'Extra Spicy'].map((sp) => (
+                    <button key={sp} onClick={() => setCustSpice(sp)} className={`py-1.5 px-2 rounded-xl border font-bold ${custSpice === sp ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-white border-stone-200'}`}>
+                      {sp}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="font-extrabold text-stone-700 mb-1.5">Add-ons</div>
+                <div className="space-y-1.5">
+                  {[{ name: 'Extra Raita', price: 30 }, { name: 'Extra Cheese', price: 40 }, { name: 'Masala Papad', price: 25 }].map((ad) => {
+                    const checked = custAddons.some((a) => a.name === ad.name);
+                    return (
+                      <label key={ad.name} className="flex justify-between items-center p-2.5 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer font-bold">
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => setCustAddons((prev) => (checked ? prev.filter((a) => a.name !== ad.name) : [...prev, ad]))}
+                          />
+                          {ad.name}
+                        </span>
+                        <span className="text-emerald-700">+₹{ad.price}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            {(() => {
+              const extraInr = (custPortion === 'Large' ? 60 : 0) + custAddons.reduce((s, a) => s + a.price, 0);
+              return (
+                <button
+                  onClick={() => {
+                    addToCart(customizingDish, { portion: custPortion, spice: custSpice, addons: custAddons.map((a) => a.name), extraInr });
+                    setCustomizingDish(null);
+                  }}
+                  className="w-full py-3 rounded-xl brand-grad text-white font-extrabold text-xs shadow"
+                >
+                  Add to Cart • ₹{customizingDish.priceInr + extraInr} →
+                </button>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {walletModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 border border-stone-200">
+            <div className="flex justify-between items-center">
+              <h3 className="font-black text-base text-stone-900">💳 Nom Nom Wallet</h3>
+              <button onClick={() => setWalletModalOpen(false)} className="px-2.5 py-1 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+            </div>
+            <div className="p-4 rounded-2xl brand-grad text-white">
+              <div className="text-[11px] text-white/80 font-bold">Available Balance</div>
+              <div className="text-3xl font-black mt-0.5">₹{walletBal}</div>
+            </div>
+            <div className="space-y-2 text-xs">
+              <div className="font-extrabold text-stone-700">Quick Top-Up via UPI</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[100, 250, 500, 1000].map((amt) => (
+                  <button key={amt} onClick={() => setTopupAmount(amt)} className={`py-2 rounded-xl border font-extrabold ${topupAmount === amt ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-white border-stone-200'}`}>
+                    +₹{amt}
+                  </button>
+                ))}
+              </div>
+              <input type="number" min={10} max={10000} value={topupAmount} onChange={(e) => setTopupAmount(Number(e.target.value))} className="w-full px-3.5 py-2 rounded-xl border border-stone-300 font-bold" />
+            </div>
+            <button
+              onClick={async () => {
+                try {
+                  const res = await api('/v1/wallet/topup', 'POST', { userId: authUser, amountInr: topupAmount, method: 'UPI' });
+                  showToast(`✅ Added ₹${res.amountInr}! Wallet: ₹${res.walletBalanceInr}`);
+                  setWalletModalOpen(false);
+                  refreshAll(authUser);
+                } catch (e) { showToast(`⚠️ ${e.message}`); }
+              }}
+              className="w-full py-2.5 rounded-xl brand-grad text-white font-extrabold text-xs shadow"
+            >
+              Add ₹{topupAmount} via UPI →
+            </button>
           </div>
         </div>
       )}

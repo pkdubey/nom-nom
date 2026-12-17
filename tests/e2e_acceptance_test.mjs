@@ -425,6 +425,38 @@ const chatHi = await fetch(`http://localhost:${port}/v1/ai/chat`, {
 assert.equal(chatHi.lang, 'hinglish');
 assert.equal(chatHi.intent, 'ORDER_TRACK');
 
+// Worldwide Features E2E: Scheduled Delivery, Contactless, Customizations, Rider Tip, Cancel + Refund & Wallet Top-Up
+const topupRes = await fetch(`http://localhost:${port}/v1/wallet/topup`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', amountInr: 250, method: 'UPI' }),
+}).then((r) => r.json());
+assert.ok(topupRes.walletBalanceInr >= 250);
+
+const schedOrder = await fetch(`http://localhost:${port}/v1/orders/quick-wave`, {
+  method: 'POST',
+  body: JSON.stringify({
+    userId: 'cust_A',
+    outletId: 'out_paradise_78',
+    itemId: 'itm_biryani',
+    qty: 1,
+    dropMode: 'DOORSTEP',
+    scheduledSlot: 'Today 8:00 PM',
+    contactlessDrop: true,
+    riderTip: 20,
+    customizations: { portion: 'Large', spice: 'Medium', addons: ['Extra Raita'], extraInr: 90 },
+  }),
+}).then((r) => r.json());
+assert.equal(schedOrder.scheduledSlot, 'Today 8:00 PM');
+assert.equal(schedOrder.contactlessDrop, true);
+assert.equal(schedOrder.riderTipInr, 20);
+
+const cancelRes = await fetch(`http://localhost:${port}/v1/orders/${schedOrder.orderId}/cancel`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', reason: 'Schedule changed' }),
+}).then((r) => r.json());
+assert.equal(cancelRes.cancelled, true);
+assert.ok(cancelRes.refundAmount > 0);
+
 srv.close();
 
 console.log('ALL NOM NOM E2E ACCEPTANCE TESTS PASSED!');

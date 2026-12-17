@@ -208,6 +208,11 @@ export function createServer() {
 
       const ordOverM = p.match(/^\/v1\/admin\/orders\/([^/]+)\/override$/);
       if (req.method === 'POST' && ordOverM) return json(res, 200, engine.adminOverrideOrder(ordOverM[1], await readBody(req)));
+
+      const custCancelM = p.match(/^\/v1\/orders\/([^/]+)\/cancel$/);
+      if (req.method === 'POST' && custCancelM) return json(res, 200, engine.cancelCustomerOrder(custCancelM[1], await readBody(req)));
+
+      if (req.method === 'POST' && p === '/v1/wallet/topup') return json(res, 200, engine.topupCustomerWallet(await readBody(req)));
       if (req.method === 'PUT' && p === '/v1/admin/config') {
         return json(res, 200, engine.updateConfig(await readBody(req)));
       }

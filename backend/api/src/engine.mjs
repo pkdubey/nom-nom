@@ -351,7 +351,7 @@ export class NomNomEngine {
   }
 
   /** 1-Click Dish Order: Finds an Open Wave for (outletId, itemId) or auto-creates one, then joins & checks out */
-  orderDishInWave({ userId, outletId, itemId, qty = 1, dropMode = 'DOORSTEP', hubName = null, idempotencyKey, h3Cell = SECTOR_78_H3.RES9_TOWER_B }) {
+  orderDishInWave({ userId, outletId, itemId, qty = 1, dropMode = 'DOORSTEP', hubName = null, idempotencyKey, h3Cell = SECTOR_78_H3.RES9_TOWER_B, scheduledSlot = 'ASAP', contactlessDrop = false, customizations = null, riderTip = 0 }) {
     let wave = Array.from(this.waves.values()).find(
       (w) => w.status === 'Open' && w.outletId === outletId && w.itemId === itemId,
     );
@@ -360,10 +360,22 @@ export class NomNomEngine {
     }
     const key = idempotencyKey || `qw_${crypto.randomBytes(6).toString('hex')}`;
     const resolvedHub = dropMode === 'HUB_DROP' ? (hubName || 'Sector78_Gate_Hub') : null;
-    return this.joinAndCheckout({
+    const res = this.joinAndCheckout({
       waveId: wave.waveId, userId, quantity: qty, dropMode, hubName: resolvedHub,
       idempotencyKey: key, applyGst: true, paymentMethod: arguments[0]?.paymentMethod || 'ONLINE_UPI',
     });
+    if (res?.orderId) {
+      res.scheduledSlot = scheduledSlot || 'ASAP';
+      res.contactlessDrop = Boolean(contactlessDrop);
+      if (customizations) res.customizations = customizations;
+      const tip = Math.max(0, Number(riderTip) || 0);
+      if (tip > 0) {
+        res.riderTipInr = tip;
+        res.finalPayable = Number((res.finalPayable + tip).toFixed(2));
+      }
+      this._saveState();
+    }
+    return res;
   }
 
   /** Cross-Restaurant Corridor Wave (BRL-032: <= 500m pickup detour) */
@@ -1437,5 +1449,62 @@ export class NomNomEngine {
     this._audit('RIDER_PAYOUT_WITHDRAWN', riderId, { txId, amountInr, upiId });
     this._saveState();
     return { txId, riderId, amountInr, upiId, status: 'SETTLED_INSTANT_UPI' };
+  }
+
+  /** Worldwide Standard: Customer Self-Service Order Cancellation + Instant Wallet Refund */
+  cancelCustomerOrder(orderId, { userId = 'customer', reason = 'Changed my mind' } = {}) {
+    const o = this.orders.get(orderId);
+    if (!o) throw new Error('Order not found');
+    const norm = String(o.status || '').toUpperCase();
+    if (norm === 'FULFILLED' || norm === 'DISPATCHED' || norm === 'CANCELLED') {
+      throw new Error(`Order cannot be cancelled in ${o.status} state`);
+    }
+    o.status = 'CANCELLED';
+    o.cancelReason = String(reason || 'Customer requested cancellation');
+    o.cancelledAt = new Date().toISOString();
+    const refundAmount = Number(o.finalPayable || o.basePrice || 0);
+    if (refundAmount > 0) {
+      this.ledger._acct(`wallet_${o.userId}`).posted += refundAmount;
+      this.ledger.entries.push({
+        entryId: `ent_${this.ledger.entries.length + 1}`,
+        transferId: `cancel_${Date.now()}`,
+        orderId: o.orderId,
+        waveId: o.waveId,
+        debitAccount: 'nomnom_escrow',
+        creditAccount: `wallet_${o.userId}`,
+        amountInr: refundAmount,
+        entryType: 'CUSTOMER_CANCEL_REFUND',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    this._audit('ORDER_CANCELLED_BY_CUSTOMER', userId, { orderId, refundAmount, reason: o.cancelReason });
+    this._saveState();
+    const walletBalanceInr = this.ledger._acct(`wallet_${o.userId}`).posted;
+    return { cancelled: true, orderId, refundAmount, walletBalanceInr, order: o };
+  }
+
+  /** Worldwide Standard: Customer Wallet Top-Up */
+  topupCustomerWallet({ userId = 'customer', amountInr = 250, method = 'UPI' } = {}) {
+    const amt = Number(amountInr);
+    if (!Number.isFinite(amt) || amt < 10 || amt > 10000) {
+      throw new Error('Top-up amount must be between ₹10 and ₹10,000');
+    }
+    const txId = `wlt_${crypto.randomBytes(4).toString('hex')}`;
+    this.ledger._acct(`wallet_${userId}`).posted += amt;
+    this.ledger.entries.push({
+      entryId: `ent_${this.ledger.entries.length + 1}`,
+      transferId: txId,
+      orderId: null,
+      waveId: 'wallet_topup',
+      debitAccount: `customer_${method.toLowerCase()}`,
+      creditAccount: `wallet_${userId}`,
+      amountInr: amt,
+      entryType: 'WALLET_TOPUP',
+      createdAt: new Date().toISOString(),
+    });
+    this._audit('WALLET_TOPPED_UP', userId, { txId, amountInr: amt, method });
+    this._saveState();
+    const walletBalanceInr = this.ledger._acct(`wallet_${userId}`).posted;
+    return { txId, userId, amountInr: amt, method, walletBalanceInr };
   }
 }
