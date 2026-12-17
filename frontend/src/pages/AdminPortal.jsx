@@ -109,8 +109,11 @@ export default function AdminPortal() {
   const [newRider, setNewRider] = useState({ name: '', phone: '', vehicleType: 'EV Scooter', licenseNo: '', upiId: '' });
   const [supportQuery, setSupportQuery] = useState('');
   const [previewPhoto, setPreviewPhoto] = useState('');
-  const [cfgForm, setCfgForm] = useState({ h3Res: 9, waveCutoffMin: 10, corridorRadiusM: 500, anchorNudgeDailyCap: 2 });
+  const [cfgForm, setCfgForm] = useState({ h3Res: 9, waveCutoffMin: 10, corridorRadiusM: 500, anchorNudgeDailyCap: 2, defaultTimeZone: 'Asia/Kolkata' });
+  const [editingNutrition, setEditingNutrition] = useState(null);
+  const [nutritionForm, setNutritionForm] = useState({ calories: '', protein: '', carbs: '', fat: '', allergens: [] });
   const [aiInsights, setAiInsights] = useState(null);
+  const [surgeData, setSurgeData] = useState(null);
   const [toast, setToast] = useState('');
 
   const notify = (m) => {
@@ -119,10 +122,30 @@ export default function AdminPortal() {
   };
 
   const load = async () => {
-    const [st, ai] = await Promise.all([api('/v1/state'), api('/v1/ai/insights').catch(() => null)]);
+    const [st, ai, surge] = await Promise.all([api('/v1/state'), api('/v1/ai/insights').catch(() => null), api('/v1/delivery/fee?dropMode=DOORSTEP').catch(() => null)]);
     setState(st);
     if (ai) setAiInsights(ai);
     if (st.config) setCfgForm(st.config);
+    if (surge) setSurgeData(surge);
+  };
+
+  const saveMenuNutrition = async () => {
+    if (!editingNutrition) return;
+    try {
+      await api(`/v1/outlets/${editingNutrition.outletId}/menu/${editingNutrition.itemId}/nutrition`, 'PUT', {
+        calories: Number(nutritionForm.calories) || null,
+        protein: nutritionForm.protein || null,
+        carbs: nutritionForm.carbs || null,
+        fat: nutritionForm.fat || null,
+        allergens: nutritionForm.allergens,
+        actor: admin?.adminId,
+      });
+      notify('Nutrition information updated');
+      setEditingNutrition(null);
+      load();
+    } catch (e) {
+      notify(`Could not update nutrition: ${e.message}`);
+    }
   };
 
   useEffect(() => {
@@ -403,7 +426,7 @@ export default function AdminPortal() {
           </div>
           </div>
         </div>
-        {toast && <div className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl bg-red-600 text-white font-bold text-xs shadow-xl">{toast}</div>}
+        {toast && <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl bg-red-600 text-white font-bold text-xs shadow-xl">{toast}</div>}
         <div className="relative z-10 w-full max-w-6xl mx-auto text-center text-[11px] text-white/65 font-semibold">
           Nom Nom Hyperlocal Food Commerce • Enterprise Control Plane
         </div>
@@ -625,12 +648,13 @@ export default function AdminPortal() {
             <div className="bg-white border border-slate-200/90 border-t-4 border-t-amber-500 rounded-2xl p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition space-y-3">
               <div className="flex justify-between items-center">
                 <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center"><NavIcon id="riders" className="w-5 h-5 text-amber-600" /></div>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-[11px] font-extrabold">SLA 96%</span>
+                <span className={surgeData?.surgeActive ? 'px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold bg-red-50 text-red-700 border-red-200' : 'px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold bg-emerald-50 text-[#16A34A] border-emerald-200'}>{surgeData?.surgeActive ? '⚡ ' + surgeData.surgeMultiplier + '× Surge' : 'No Surge'}</span>
               </div>
               <div className="flex justify-between items-end">
                 <div>
-                  <div className="text-xs font-bold text-slate-500">IoT Crate Thermal</div>
+                  <div className="text-xs font-bold text-slate-500">IoT Crate / Surge</div>
                   <div className="text-3xl font-extrabold text-slate-950 tabular-nums mt-0.5">{avgTemp}°C</div>
+                  {surgeData && <div className="text-[11px] text-slate-500 mt-0.5">Delivery Fee: ₹{surgeData.feeInr} {surgeData.isPeakHour ? '(Peak Hour)' : ''}</div>}
                 </div>
                 <AreaSpark id="sp4" color="#D97706" points="0,11 18,12 36,9 54,11 72,8 90,9" />
               </div>
@@ -850,11 +874,37 @@ export default function AdminPortal() {
                         {(o.menu || []).map((m) => (
                           <div key={m.itemId} className="flex justify-between items-center text-xs bg-white px-3 py-1.5 rounded-xl border border-slate-200">
                             <span><b>{m.name}</b> • ₹{m.priceInr} • {m.maxThermalDecayMin}m</span>
+                            <button
+                              onClick={() => {
+                                setEditingNutrition({ outletId: o.outletId, itemId: m.itemId, name: m.name });
+                                setNutritionForm({
+                                  calories: m.nutrition?.calories || '',
+                                  protein: m.nutrition?.protein || '',
+                                  carbs: m.nutrition?.carbs || '',
+                                  fat: m.nutrition?.fat || '',
+                                  allergens: m.allergens || [],
+                                });
+                              }}
+                              className="text-sky-600 font-bold text-[10px]"
+                              title="Edit nutrition and allergens"
+                            >
+                              🥗
+                            </button>
                             <button onClick={async () => { await api(`/v1/admin/outlets/${o.outletId}/menu/${m.itemId}`, 'DELETE'); notify('Dish Removed'); load(); }} className="text-red-600 font-bold">✕</button>
                           </div>
                         ))}
                       </div>
-                      <button onClick={async () => { await api(`/v1/admin/outlets/${o.outletId}`, 'PATCH', { status: o.status === 'Active' ? 'Suspended' : 'Active', actor: admin.adminId }); notify('Status Updated'); load(); }} className="px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 text-xs font-bold">Toggle Active</button>
+                      <div className="flex flex-wrap gap-2">
+                        <button onClick={async () => { await api(`/v1/admin/outlets/${o.outletId}`, 'PATCH', { status: o.status === 'Active' ? 'Suspended' : 'Active', actor: admin.adminId }); notify('Status Updated'); load(); }} className="px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 text-xs font-bold">Toggle Active</button>
+                        <select defaultValue={o.outletType || ''} onChange={async (e) => { if (!e.target.value) return; await api(`/v1/outlets/${o.outletId}/type`, 'PUT', { outletType: e.target.value }); notify(`Type: ${e.target.value}`); load(); }} className="px-2 py-1.5 rounded-xl border text-xs font-bold bg-white">
+                          <option value="">Set Type</option>
+                          <option value="DINE_IN">🍽️ Dine-In</option>
+                          <option value="DELIVERY_ONLY">🛵 Delivery Only</option>
+                          <option value="GHOST_KITCHEN">👻 Ghost Kitchen</option>
+                          <option value="CLOUD_KITCHEN">☁️ Cloud Kitchen</option>
+                        </select>
+                        <button onClick={async () => { await api(`/v1/outlets/${o.outletId}/hours`, 'PUT', { schedule: o.operatingHours || { mon:{open:'09:00',close:'22:00'}, tue:{open:'09:00',close:'22:00'}, wed:{open:'09:00',close:'22:00'}, thu:{open:'09:00',close:'22:00'}, fri:{open:'09:00',close:'22:00'}, sat:{open:'10:00',close:'23:00'}, sun:{open:'10:00',close:'22:00'} }, timezone: o.timezone || cfgForm.defaultTimeZone }); notify('Operating hours saved'); load(); }} className="px-3 py-1.5 rounded-xl bg-sky-100 text-sky-800 text-xs font-bold">Set Hours</button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1080,13 +1130,51 @@ export default function AdminPortal() {
           {tab === 'rules' && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
               <h2 className="font-extrabold text-base">Zero-Deploy H3 &amp; Wave Rule Builder</h2>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                 <div><label className="font-bold text-slate-600">H3 Resolution</label><input type="number" value={cfgForm.h3Res} onChange={(e) => setCfgForm({ ...cfgForm, h3Res: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 font-bold" /></div>
                 <div><label className="font-bold text-slate-600">Wave Cutoff (min)</label><input type="number" value={cfgForm.waveCutoffMin} onChange={(e) => setCfgForm({ ...cfgForm, waveCutoffMin: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 font-bold" /></div>
                 <div><label className="font-bold text-slate-600">Corridor Radius (m)</label><input type="number" value={cfgForm.corridorRadiusM} onChange={(e) => setCfgForm({ ...cfgForm, corridorRadiusM: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 font-bold" /></div>
                 <div><label className="font-bold text-slate-600">Anchor Nudge Cap/Day</label><input type="number" value={cfgForm.anchorNudgeDailyCap} onChange={(e) => setCfgForm({ ...cfgForm, anchorNudgeDailyCap: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 font-bold" /></div>
+                <div><label className="font-bold text-slate-600">Default IANA Time Zone</label><input type="text" value={cfgForm.defaultTimeZone || ''} onChange={(e) => setCfgForm({ ...cfgForm, defaultTimeZone: e.target.value })} placeholder="e.g. Europe/Paris" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 font-bold" /></div>
               </div>
-              <button onClick={async () => { await api('/v1/admin/config', 'PUT', cfgForm); notify('H3 Rules Saved'); load(); }} className="px-5 py-2.5 rounded-xl brand-grad text-white text-xs font-bold">Save Rules</button>
+              <p className="text-[11px] text-slate-500">The default time zone is used for new outlet schedules and peak-fee windows. Each outlet can override it.</p>
+              <button onClick={async () => { try { await api('/v1/admin/config', 'PUT', cfgForm); notify('Global rules saved'); load(); } catch (e) { notify(`Could not save global rules: ${e.message}`); } }} className="px-5 py-2.5 rounded-xl brand-grad text-white text-xs font-bold">Save Rules</button>
+            </div>
+          )}
+          {editingNutrition && (
+            <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+              <div className="card max-w-md w-full p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-extrabold">Nutrition &amp; Allergens — {editingNutrition.name}</h2>
+                  <button type="button" onClick={() => setEditingNutrition(null)} className="px-2.5 py-1 rounded-lg bg-stone-100">✕</button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  {[
+                    ['calories', 'Calories (kcal)'],
+                    ['protein', 'Protein (g)'],
+                    ['carbs', 'Carbohydrates (g)'],
+                    ['fat', 'Fat (g)'],
+                  ].map(([key, label]) => (
+                    <label key={key} className="font-bold text-slate-600">{label}
+                      <input type="number" min="0" value={nutritionForm[key]} onChange={(e) => setNutritionForm({ ...nutritionForm, [key]: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border" />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {['GLUTEN', 'DAIRY', 'NUTS', 'SOY', 'EGGS'].map((allergen) => (
+                    <label key={allergen} className="flex items-center gap-1">
+                      <input type="checkbox" checked={nutritionForm.allergens.includes(allergen)} onChange={(e) => setNutritionForm({
+                        ...nutritionForm,
+                        allergens: e.target.checked
+                          ? [...nutritionForm.allergens, allergen]
+                          : nutritionForm.allergens.filter((value) => value !== allergen),
+                      })} />
+                      {allergen}
+                    </label>
+                  ))}
+                </div>
+                <button type="button" onClick={saveMenuNutrition} className="w-full py-2.5 rounded-xl brand-grad text-white font-bold text-xs">Save Nutrition</button>
+              </div>
             </div>
           )}
           {previewPhoto && (
@@ -1127,7 +1215,7 @@ export default function AdminPortal() {
           )}
         </div>
       </main>
-      {toast && <div className="fixed bottom-6 right-6 px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
+      {toast && <div role="status" aria-live="polite" className="fixed bottom-6 right-6 px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
     </div>
   );
 }

@@ -82,6 +82,7 @@ export function createServer() {
           supportTickets: Array.from(engine.supportTickets.values()),
           mealPasses: Array.from(engine.mealPasses.values()),
           steelTiffins: Array.from(engine.steelTiffins.values()),
+          referrals: Array.from(engine.referrals.values()),
           coupons: Array.from(engine.coupons.values()),
           config: engine.config,
           balances: Object.fromEntries(engine.ledger.balances),
@@ -219,6 +220,11 @@ export function createServer() {
 
       const podM = p.match(/^\/v1\/orders\/([^/]+)\/verify-pod$/);
       if (req.method === 'POST' && podM) return json(res, 200, engine.verifyPodAndFulfill(podM[1], await readBody(req)));
+      const routeProgressM = p.match(/^\/v1\/rider\/routes\/([^/]+)\/progress$/);
+      if (req.method === 'POST' && routeProgressM) {
+        const b = await readBody(req);
+        return json(res, 200, engine.updateRouteProgress(routeProgressM[1], b.riderId, b.status));
+      }
 
       if (req.method === 'POST' && p === '/v1/restaurant/surplus-waves') {
         const b = await readBody(req);
@@ -290,6 +296,72 @@ export function createServer() {
       if (req.method === 'POST' && p === '/v1/rider/payout') {
         return json(res, 200, engine.withdrawRiderEarnings(await readBody(req)));
       }
+      // Referral Program
+      const refCodeM = p.match(/^\/v1\/referral\/([^/]+)\/code$/);
+      if (req.method === 'GET' && refCodeM) return json(res, 200, engine.generateReferralCode(refCodeM[1]));
+      if (req.method === 'POST' && p === '/v1/referral/apply') return json(res, 200, engine.applyReferralCode((await readBody(req)).userId, (await readBody(req)).referralCode));
+      const refApplyM = p.match(/^\/v1\/referral\/apply$/);
+      if (req.method === 'POST' && refApplyM) {
+        const rb = await readBody(req);
+        return json(res, 200, engine.applyReferralCode(rb.userId, rb.referralCode));
+      }
+      // Loyalty Points
+      const loyaltyM = p.match(/^\/v1\/loyalty\/([^/]+)$/);
+      if (req.method === 'GET' && loyaltyM) return json(res, 200, engine.getLoyaltyStatus(loyaltyM[1]));
+      if (req.method === 'POST' && p === '/v1/loyalty/redeem') {
+        const b = await readBody(req);
+        return json(res, 200, engine.redeemLoyaltyPoints(b.userId, b.points));
+      }
+      // Worldwide Feature #1: Live Order ETA Tracking
+      const trackM = p.match(/^\/v1\/orders\/([^/]+)\/track$/);
+      if (req.method === 'GET' && trackM) return json(res, 200, engine.getLiveOrderTracking(trackM[1]));
+      // Worldwide Feature #2: Restaurant Operating Hours
+      const hoursM = p.match(/^\/v1\/outlets\/([^/]+)\/hours$/);
+      if (req.method === 'PUT' && hoursM) return json(res, 200, engine.setOutletHours(hoursM[1], await readBody(req)));
+      const openM = p.match(/^\/v1\/outlets\/([^/]+)\/is-open$/);
+      if (req.method === 'GET' && openM) return json(res, 200, engine.isOutletOpen(openM[1]));
+      // Worldwide Feature #3: Allergen & Nutrition
+      const nutriM = p.match(/^\/v1\/outlets\/([^/]+)\/menu\/([^/]+)\/nutrition$/);
+      if (req.method === 'PUT' && nutriM) return json(res, 200, engine.updateMenuItemNutrition(nutriM[1], nutriM[2], await readBody(req)));
+      // Worldwide Feature #4: Favorites
+      if (req.method === 'POST' && p === '/v1/favorites/toggle') {
+        const b = await readBody(req);
+        return json(res, 200, engine.toggleFavorite(b.userId, b));
+      }
+      const favGetM = p.match(/^\/v1\/favorites\/([^/]+)$/);
+      if (req.method === 'GET' && favGetM) return json(res, 200, engine.getFavorites(favGetM[1]));
+      // Worldwide Feature #5: Order History
+      const histM = p.match(/^\/v1\/orders\/history\/([^/]+)$/);
+      if (req.method === 'GET' && histM) {
+        return json(res, 200, engine.getOrderHistory(histM[1], {
+          page: Number(url.searchParams.get('page') || 1),
+          limit: Number(url.searchParams.get('limit') || 10),
+          status: url.searchParams.get('status') || 'ALL',
+          search: url.searchParams.get('search') || '',
+        }));
+      }
+      // Worldwide Feature #6: Outlet Type (Ghost/Cloud Kitchen)
+      const outTypeM = p.match(/^\/v1\/outlets\/([^/]+)\/type$/);
+      if (req.method === 'PUT' && outTypeM) return json(res, 200, engine.setOutletType(outTypeM[1], await readBody(req)));
+      // Worldwide Feature #7: Surge / Dynamic Delivery Fee
+      if (req.method === 'GET' && p === '/v1/delivery/fee') {
+        return json(res, 200, engine.computeDynamicDeliveryFee({ h3Cell: url.searchParams.get('h3Cell') || undefined, dropMode: url.searchParams.get('dropMode') || 'DOORSTEP' }));
+      }
+      // Worldwide Feature #8: i18n Locale
+      if (req.method === 'PUT' && p === '/v1/users/locale') {
+        const b = await readBody(req);
+        return json(res, 200, engine.setUserLocale(b.userId, b));
+      }
+      // Worldwide Feature #9: Accessibility
+      if (req.method === 'PUT' && p === '/v1/users/accessibility') {
+        const b = await readBody(req);
+        return json(res, 200, engine.setAccessibilityPreferences(b.userId, b));
+      }
+      // Worldwide Feature #10: Carbon Footprint
+      const carbonM = p.match(/^\/v1\/users\/([^/]+)\/carbon-footprint$/);
+      if (req.method === 'GET' && carbonM) return json(res, 200, engine.getCarbonFootprintSummary(carbonM[1]));
+      const riderCarbonM = p.match(/^\/v1\/riders\/([^/]+)\/carbon-footprint$/);
+      if (req.method === 'GET' && riderCarbonM) return json(res, 200, engine.getRiderCarbonFootprintSummary(riderCarbonM[1]));
       if (req.method === 'POST' && p === '/ondc/search') {
         const out = engine.outlets.get('out_paradise_78');
         return json(res, 200, toBecknSearchResponse(out, out.menu));

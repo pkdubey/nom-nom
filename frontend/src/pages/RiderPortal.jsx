@@ -21,7 +21,6 @@ export default function RiderPortal() {
   const [lockerOtpInput, setLockerOtpInput] = useState('');
   const [dutyStatus, setDutyStatus] = useState('ON_DUTY');
   const [riderTab, setRiderTab] = useState('deliveries'); // 'deliveries' | 'earnings' | 'incentives' | 'profile'
-  const [routeStep, setRouteStep] = useState({}); // { [routeId]: 'ASSIGNED' | 'PICKED_UP' | 'AT_HUB' }
   const [upiInput, setUpiInput] = useState('ravi@okaxis');
   const [payoutHistory, setPayoutHistory] = useState([]);
   const { address: liveAddress, detecting: detectingLoc, detectLocation } = useLiveLocation();
@@ -32,10 +31,10 @@ export default function RiderPortal() {
     setTimeout(() => setToast(''), 3200);
   };
 
+  const [carbonData, setCarbonData] = useState(null);
   const load = async () => setState(await api('/v1/state'));
-  useEffect(() => {
-    load();
-  }, [riderId]);
+  const loadCarbon = async () => { if (!riderId) return; const c = await api(`/v1/riders/${riderId}/carbon-footprint`).catch(() => null); setCarbonData(c); };
+  useEffect(() => { load(); if (riderId) loadCarbon(); }, [riderId]);
 
   const sendRiderOtp = async () => {
     setAuthError('');
@@ -112,6 +111,12 @@ export default function RiderPortal() {
               <span className="ml-2 px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-extrabold text-emerald-300 uppercase">Delivery Fleet</span>
             </div>
           </div>
+          {carbonData && (
+            <div className="card p-4 border border-emerald-200 bg-emerald-50/70 text-xs">
+              <div className="font-extrabold text-emerald-900">{carbonData.badge} Delivery Impact</div>
+              <div className="text-emerald-800 mt-1">Estimated CO₂ saved: <b>{carbonData.co2SavedKg} kg</b> • Completed deliveries: {carbonData.completedDeliveries}</div>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-xs font-bold text-white">
             <button type="button" onClick={detectLocation} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 flex items-center gap-1.5">
               <span>📍 {liveAddress}</span>
@@ -416,7 +421,9 @@ export default function RiderPortal() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {(state.routes || []).map((r) => {
-                  const stage = routeStep[r.routeId] || 'ASSIGNED';
+                  const stage = r.status || 'ASSIGNED';
+                  const progressStages = ['ASSIGNED', 'PICKED_UP', 'AT_HUB'];
+                  const currentProgress = stage === 'DELIVERED' ? progressStages.length : progressStages.indexOf(stage);
                   return (
                     <div key={r.routeId} className="p-5 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
                       <div className="flex justify-between items-center">
@@ -427,13 +434,21 @@ export default function RiderPortal() {
 
                       {/* Step-by-step Rider Delivery Progress */}
                       <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold">
-                        {['ASSIGNED', 'PICKED_UP', 'AT_HUB'].map((st, idx) => {
-                          const curIdx = ['ASSIGNED', 'PICKED_UP', 'AT_HUB'].indexOf(stage);
+                        {progressStages.map((st, idx) => {
                           return (
                             <button
                               key={st}
-                              onClick={() => { setRouteStep({ ...routeStep, [r.routeId]: st }); notify(`Route ${r.routeId}: ${st.replace('_', ' ')}`); }}
-                              className={`py-1.5 rounded-lg border text-center ${idx <= curIdx ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-stone-500 border-stone-200'}`}
+                              disabled={currentProgress < 0 || currentProgress === progressStages.length || idx > currentProgress + 1 || idx < currentProgress}
+                              onClick={async () => {
+                                try {
+                                  await api(`/v1/rider/routes/${r.routeId}/progress`, 'POST', { riderId, status: st });
+                                  await load();
+                                  notify(`Route ${r.routeId}: ${st.replace('_', ' ')}`);
+                                } catch (e) {
+                                  notify(`Could not update route: ${e.message}`);
+                                }
+                              }}
+                              className={`py-1.5 rounded-lg border text-center disabled:cursor-not-allowed ${idx <= currentProgress ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-stone-500 border-stone-200'}`}
                             >
                               {idx === 0 ? '1. Assigned' : idx === 1 ? '2. Picked Up' : '3. At Gate Hub'}
                             </button>
@@ -445,8 +460,8 @@ export default function RiderPortal() {
                         {(r.stops || []).flatMap((s) => (s.orderIds || []).map((oid) => {
                           const ord = allOrders.find((o) => o.orderId === oid);
                           return (
+                            <div key={oid} className="flex items-center gap-1.5">
                             <button
-                              key={oid}
                               onClick={async () => {
                                 await api(`/v1/orders/${oid}/verify-pod`, 'POST', lockerOtpInput ? { lockerOtp: lockerOtpInput } : { qrSeal: `QR_${oid}` });
                                 notify(`PoD Verified (${oid}) & ₹20 Metered!`);
@@ -456,6 +471,8 @@ export default function RiderPortal() {
                             >
                               ✓ Verify PoD ({oid.slice(0, 10)}) {ord?.status === 'FULFILLED' ? '✅' : ''}
                             </button>
+                            {ord && <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold">{ord.dropMode === 'HUB_DROP' ? '⚡ Hub' : '🛵 Door'}</span>}
+                          </div>
                           );
                         }))}
                         <button
@@ -522,6 +539,16 @@ export default function RiderPortal() {
 
         {riderTab === 'incentives' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {carbonData && (
+              <div className="card p-5 col-span-full space-y-2">
+                <h2 className="font-extrabold text-base">🌱 Your Eco Impact</h2>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div className="font-extrabold text-emerald-800">{carbonData.badge}</div><div className="text-emerald-700 mt-0.5">CO₂ Saved: <b>{carbonData.co2SavedKg} kg</b></div></div>
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200"><div className="font-extrabold text-sky-800">Hub Drops</div><div className="text-sky-700 mt-0.5"><b>{carbonData.hubDropOrders}</b> eco deliveries</div></div>
+                  <div className="p-3 rounded-xl bg-teal-50 border border-teal-200"><div className="font-extrabold text-teal-800">Trees Equivalent</div><div className="text-teal-700 mt-0.5"><b>{carbonData.treesEquivalent}</b> trees/yr</div></div>
+                </div>
+              </div>
+            )}
             <div className="card p-6 space-y-4">
               <h2 className="font-extrabold text-base">🏆 Daily Drop Target Bonus</h2>
               <div className="p-4 rounded-2xl bg-orange-50 border border-orange-200 space-y-2">
@@ -609,7 +636,7 @@ export default function RiderPortal() {
           </div>
         </div>
       )}
-      {toast && <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
+      {toast && <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
     </div>
   );
 }

@@ -25,6 +25,13 @@ export class NomNomEngine {
     this.waves = new Map();
     this.orders = new Map();
     this.routes = new Map();
+    this.referrals = new Map();
+    this.loyaltyTiers = [
+      { tier: 'Bronze', minPoints: 0, badge: '🥉', perks: 'Early wave access' },
+      { tier: 'Silver', minPoints: 500, badge: '🥈', perks: '5% extra cashback + priority support' },
+      { tier: 'Gold', minPoints: 1500, badge: '🥇', perks: '10% extra cashback + free upgrade to Tier 2' },
+      { tier: 'Platinum', minPoints: 4000, badge: '💎', perks: '15% cashback + dedicated support + free MealPass' },
+    ];
     this.riders = new Map([
       ['rider_ravi_78', { riderId: 'rider_ravi_78', name: 'Ravi Kumar', phone: '9811000078', vehicleType: 'EV Scooter', kycStatus: 'VERIFIED', upiId: 'ravi@okaxis', status: 'ON_DUTY' }],
     ]);
@@ -53,6 +60,7 @@ export class NomNomEngine {
       corridorRadiusM: H3_CONFIG.MAX_CORRIDOR_DETOUR_METERS,
       anchorNudgeDailyCap: 2,
       minParticipants: 2,
+      defaultTimeZone: 'Asia/Kolkata',
     };
     this._seedPilotData();
     this._loadState();
@@ -73,6 +81,7 @@ export class NomNomEngine {
       mealPasses: Array.from(this.mealPasses.entries()),
       steelTiffins: Array.from(this.steelTiffins.entries()),
       idempotencyCache: Array.from(this.idempotencyCache.entries()),
+      referrals: Array.from(this.referrals.entries()),
       auditLogs: this.auditLogs,
       config: this.config,
       ledger: {
@@ -114,6 +123,7 @@ export class NomNomEngine {
       if (data.mealPasses) this.mealPasses = new Map(data.mealPasses);
       if (data.steelTiffins) this.steelTiffins = new Map(data.steelTiffins);
       if (data.idempotencyCache) this.idempotencyCache = new Map(data.idempotencyCache);
+      if (data.referrals) this.referrals = new Map(data.referrals);
       if (data.auditLogs) this.auditLogs = data.auditLogs;
       if (data.config) this.config = { ...this.config, ...data.config };
       if (data.ledger) {
@@ -246,6 +256,9 @@ export class NomNomEngine {
     }
     const sessionToken = crypto.randomBytes(24).toString('hex');
     this._audit('USER_AUTHENTICATED', id, { method: otp !== undefined ? 'DYNAMIC_OTP' : 'DIRECT' });
+    // Award loyalty points on first login
+    const usr = this.users.get(id);
+    if (!usr.loyaltyPoints) this._awardLoyaltyPoints(id, 50, 'FIRST_LOGIN');
     this._saveState();
     return { user: this.users.get(id), sessionToken, requiresPreferencePrompt: !this.users.get(id).foodMode };
   }
@@ -452,7 +465,7 @@ export class NomNomEngine {
     if (!w || w.status !== 'Open') throw new Error('Wave not open');
     if (w.members.length >= w.maxCapacity) throw new Error('Wave capacity full');
 
-    const deliveryFee = dropMode === 'HUB_DROP' ? 0 : 20;
+    const deliveryFee = this.computeDynamicDeliveryFee({ h3Cell: w.h3Cell, dropMode }).feeInr;
     const subtotal = w.itemPriceInr * quantity;
     const currentTier = this._computeTier(w.members.length + 1, w.discountOverridePct);
     const tierDiscount = Number(((subtotal * currentTier.discountPct) / 100).toFixed(2));
@@ -838,7 +851,7 @@ export class NomNomEngine {
       projectedTransitMin: thermalSplitApplied ? 10 : projectedTransitMin,
       thermalSplitApplied,
       crateTempCelsius: 66.2,
-      stops, status: 'ASSIGNED',
+      stops, status: 'ASSIGNED', updatedAt: new Date().toISOString(),
     };
     this.routes.set(routeId, route);
     w.status = 'Dispatched';
@@ -854,6 +867,13 @@ export class NomNomEngine {
     if (!qrOk && !otpOk) throw new Error('INVALID_QR_OR_LOCKER_OTP');
     ord.status = 'Fulfilled';
     ord.fulfilledAt = new Date().toISOString();
+    const route = [...this.routes.values()].find((r) => r.waveId === ord.waveId);
+    if (route && (route.stops || []).flatMap((stop) => stop.orderIds || []).every((id) => this.orders.get(id)?.status === 'Fulfilled')) {
+      route.status = 'DELIVERED';
+      route.updatedAt = ord.fulfilledAt;
+    }
+    // Award loyalty points on fulfillment: 1 point per ₹1 spent
+    this._awardLoyaltyPoints(ord.userId, Math.floor(ord.finalPayable || 0), 'ORDER_FULFILLED');
     const meter = this.ledger.meterFulfilledOrder({
       orderId: ord.orderId, waveId: ord.waveId, outletId: ord.outletId, fulfilledAt: ord.fulfilledAt,
     });
@@ -938,6 +958,10 @@ export class NomNomEngine {
 
   /** Section 17: Admin Zero-Deploy H3 & Wave Rule Configurator */
   updateConfig(patch) {
+    if (patch.defaultTimeZone !== undefined) {
+      if (typeof patch.defaultTimeZone !== 'string' || !patch.defaultTimeZone.trim()) throw new Error('Default time zone is required');
+      new Intl.DateTimeFormat('en-US', { timeZone: patch.defaultTimeZone });
+    }
     this.config = { ...this.config, ...patch };
     this._audit('ADMIN_CONFIG_UPDATED', 'config_admin', patch);
     this._saveState();
@@ -960,6 +984,7 @@ export class NomNomEngine {
           this.ledger.creditWallet({ userId: o.userId, amount: o.finalPayable, orderId: o.orderId, waveId: o.waveId });
           autoRefundedOrders.push({ orderId: o.orderId, userId: o.userId, refundedInr: o.finalPayable });
         }
+
       }
       if (autoRefundedOrders.length) {
         this._audit('IOT_60S_AUTO_REFUND', 'iot_telemetry', { routeId, tempCelsius: r.crateTempCelsius, autoRefundedOrders });
@@ -967,6 +992,24 @@ export class NomNomEngine {
     }
     this._saveState();
     return { ...r, autoRefundedOrders };
+  }
+
+  updateRouteProgress(routeId, riderId, status) {
+    const route = this.routes.get(routeId);
+    if (!route) throw new Error('Route not found');
+    if (route.riderId !== riderId) throw new Error('Route is not assigned to this rider');
+    const progress = ['ASSIGNED', 'PICKED_UP', 'AT_HUB'];
+    const currentIndex = progress.indexOf(route.status);
+    const nextIndex = progress.indexOf(status);
+    if (nextIndex < 0) throw new Error('Invalid route progress');
+    if (currentIndex < 0) throw new Error('Route is already complete');
+    if (nextIndex > currentIndex + 1) throw new Error('Route progress must follow the delivery sequence');
+    if (nextIndex < currentIndex) throw new Error('Route progress cannot move backwards');
+    route.status = status;
+    route.updatedAt = new Date().toISOString();
+    this._audit('RIDER_ROUTE_PROGRESS_UPDATED', riderId, { routeId, status });
+    this._saveState();
+    return route;
   }
 
   /** Delivery Partner OTP Login (Swiggy/Zomato Delivery Partner Flow) */
@@ -1481,6 +1524,338 @@ export class NomNomEngine {
     this._saveState();
     const walletBalanceInr = this.ledger._acct(`wallet_${o.userId}`).posted;
     return { cancelled: true, orderId, refundAmount, walletBalanceInr, order: o };
+  }
+
+  /** Worldwide Standard: Referral Program — Refer a friend, earn ₹50 each */
+  generateReferralCode(userId) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    if (!u.referralCode) {
+      u.referralCode = `NOM${userId.slice(-4).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    }
+    const existing = this.referrals.get(userId) || { referrerId: userId, code: u.referralCode, referredUsers: [], totalEarnedInr: 0 };
+    this.referrals.set(userId, existing);
+    this._saveState();
+    return { referralCode: u.referralCode, shareUrl: `https://nomnom.in/join?ref=${u.referralCode}`, earnPerReferral: 50, referredCount: existing.referredUsers.length, totalEarnedInr: existing.totalEarnedInr };
+  }
+
+  applyReferralCode(newUserId, referralCode) {
+    const referrer = Array.from(this.users.values()).find((u) => u.referralCode === String(referralCode).toUpperCase().trim());
+    if (!referrer) throw new Error('Invalid referral code');
+    if (referrer.userId === newUserId) throw new Error('Cannot use your own referral code');
+    const newUser = this.users.get(newUserId);
+    if (!newUser) throw new Error('User not found');
+    if (newUser.referredBy) throw new Error('Referral code already applied');
+    newUser.referredBy = referrer.userId;
+    // Credit ₹50 to both
+    const rewardInr = 50;
+    this.ledger._acct(`wallet_${referrer.userId}`).posted += rewardInr;
+    this.ledger._acct(`wallet_${newUserId}`).posted += rewardInr;
+    const ref = this.referrals.get(referrer.userId) || { referrerId: referrer.userId, code: referrer.referralCode, referredUsers: [], totalEarnedInr: 0 };
+    ref.referredUsers.push(newUserId);
+    ref.totalEarnedInr += rewardInr;
+    this.referrals.set(referrer.userId, ref);
+    // Award loyalty points
+    this._awardLoyaltyPoints(referrer.userId, 100, 'REFERRAL_BONUS');
+    this._awardLoyaltyPoints(newUserId, 50, 'REFERRAL_SIGNUP');
+    this._audit('REFERRAL_APPLIED', newUserId, { referrerId: referrer.userId, rewardInr });
+    this._saveState();
+    return { success: true, referrerId: referrer.userId, newUserId, rewardInr, message: `₹${rewardInr} credited to both wallets!` };
+  }
+
+  /** Worldwide Standard: Loyalty Points & Reward Tiers (Grab/Zomato style) */
+  _awardLoyaltyPoints(userId, points, reason = 'ORDER') {
+    const u = this.users.get(userId);
+    if (!u) return;
+    u.loyaltyPoints = (u.loyaltyPoints || 0) + points;
+    const newTier = this.loyaltyTiers.slice().reverse().find((t) => u.loyaltyPoints >= t.minPoints);
+    u.loyaltyTier = newTier?.tier || 'Bronze';
+    this._audit('LOYALTY_POINTS_AWARDED', userId, { points, reason, total: u.loyaltyPoints, tier: u.loyaltyTier });
+  }
+
+  getLoyaltyStatus(userId) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    const points = u.loyaltyPoints || 0;
+    const currentTier = this.loyaltyTiers.slice().reverse().find((t) => points >= t.minPoints) || this.loyaltyTiers[0];
+    const nextTier = this.loyaltyTiers.find((t) => t.minPoints > points);
+    return {
+      userId,
+      points,
+      currentTier: currentTier.tier,
+      badge: currentTier.badge,
+      perks: currentTier.perks,
+      nextTier: nextTier ? { tier: nextTier.tier, pointsNeeded: nextTier.minPoints - points, badge: nextTier.badge } : null,
+      allTiers: this.loyaltyTiers,
+    };
+  }
+
+  redeemLoyaltyPoints(userId, pointsToRedeem) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    const pts = Math.min(Number(pointsToRedeem) || 0, u.loyaltyPoints || 0);
+    if (pts < 100) throw new Error('Minimum 100 points required to redeem (= ₹10)');
+    const inrValue = Math.floor(pts / 10); // 10 points = ₹1
+    u.loyaltyPoints -= pts;
+    this.ledger._acct(`wallet_${userId}`).posted += inrValue;
+    this._audit('LOYALTY_POINTS_REDEEMED', userId, { pointsRedeemed: pts, inrCredited: inrValue });
+    this._saveState();
+    return { pointsRedeemed: pts, inrCredited: inrValue, remainingPoints: u.loyaltyPoints };
+  }
+
+  /** Worldwide Standard #1: Live Order ETA & Rider GPS Tracking */
+  getLiveOrderTracking(orderId) {
+    const ord = this.orders.get(orderId);
+    if (!ord) throw new Error('Order not found');
+    const route = [...this.routes.values()].find((r) => r.waveId === ord.waveId);
+    const statusEtaMap = {
+      PENDING_WAVE_CLOSE: { etaMin: 35, phase: 'Waiting for wave to close' },
+      CONFIRMED_IN_WAVE: { etaMin: 30, phase: 'Wave confirmed, awaiting kitchen' },
+      RestaurantAccepted: { etaMin: 25, phase: 'Kitchen accepted your order' },
+      Preparing: { etaMin: 18, phase: 'Chef is preparing your food 🍳' },
+      ReadyForPickup: { etaMin: 12, phase: 'Ready! Rider picking up 🛵' },
+      Dispatched: { etaMin: 8, phase: 'Rider on the way 📍' },
+      PartiallyDelivered: { etaMin: 4, phase: 'Almost there!' },
+      Fulfilled: { etaMin: 0, phase: 'Delivered ✅' },
+    };
+    const wave = this.waves.get(ord.waveId);
+    const waveStatus = wave?.status || ord.status;
+    const routeProgress = {
+      ASSIGNED: { etaMin: 12, phase: 'Rider assigned, heading to pickup' },
+      PICKED_UP: { etaMin: 8, phase: 'Rider picked up your order' },
+      AT_HUB: { etaMin: 4, phase: 'Rider arrived at the delivery hub' },
+      DELIVERED: { etaMin: 0, phase: 'Delivered ✅' },
+    };
+    const eta = routeProgress[route?.status] || statusEtaMap[waveStatus] || statusEtaMap[ord.status] || { etaMin: 20, phase: 'Processing' };
+    return {
+      orderId,
+      status: ord.status,
+      waveStatus,
+      etaMinutes: eta.etaMin,
+      phase: eta.phase,
+      routeStatus: route?.status || null,
+      routeUpdatedAt: route?.updatedAt || null,
+      riderLocation: route?.location ? { ...route.location, riderId: route.riderId } : null,
+      crateTempCelsius: route?.crateTempCelsius || null,
+      dropMode: ord.dropMode,
+      lockerOtp: ord.dropMode === 'HUB_DROP' ? ord.lockerOtp : null,
+    };
+  }
+
+  /** Worldwide Standard #2: Restaurant Operating Hours */
+  setOutletHours(outletId, { schedule, timezone, actor = 'ops_admin' }) {
+    const o = this.outlets.get(outletId);
+    if (!o) throw new Error('Outlet not found');
+    if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) throw new Error('Operating hours schedule is required');
+    const validDays = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+    for (const [day, slot] of Object.entries(schedule)) {
+      if (!validDays.has(day)) throw new Error(`Invalid operating-hours day: ${day}`);
+      if (slot === null) continue;
+      if (!slot || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.open) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.close)) {
+        throw new Error(`Invalid operating-hours slot for ${day}`);
+      }
+    }
+    const resolvedTimezone = timezone || o.timezone || this.config.defaultTimeZone || 'UTC';
+    new Intl.DateTimeFormat('en-US', { timeZone: resolvedTimezone });
+    o.operatingHours = schedule;
+    o.timezone = resolvedTimezone;
+    this._audit('OUTLET_HOURS_UPDATED', actor, { outletId });
+    this._saveState();
+    return o;
+  }
+
+  isOutletOpen(outletId, at = new Date()) {
+    const o = this.outlets.get(outletId);
+    if (!o) throw new Error('Outlet not found');
+    const timezone = o.timezone || this.config.defaultTimeZone || 'UTC';
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(at);
+    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    const day = values.weekday.slice(0, 3).toLowerCase();
+    const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+    const dayIndex = days.indexOf(day);
+    const nowMin = Number(values.hour) * 60 + Number(values.minute);
+    if (!o.operatingHours) return { isOpen: true, reason: 'No schedule set — assumed open', day, timezone, localTime: `${values.hour}:${values.minute}` };
+    const slot = o.operatingHours[day];
+    if (slot && slot.open && slot.close) {
+      const [oh, om] = slot.open.split(':').map(Number);
+      const [ch, cm] = slot.close.split(':').map(Number);
+      const openMin = oh * 60 + om;
+      const closeMin = ch * 60 + cm;
+      const isOpen = closeMin > openMin
+        ? nowMin >= openMin && nowMin < closeMin
+        : nowMin >= openMin || nowMin < closeMin;
+      if (isOpen) return { isOpen: true, opensAt: slot.open, closesAt: slot.close, day, timezone, localTime: `${values.hour}:${values.minute}` };
+    }
+
+    const previousDay = days[(dayIndex + days.length - 1) % days.length];
+    const previousSlot = o.operatingHours[previousDay];
+    if (previousSlot?.open && previousSlot?.close) {
+      const [oh, om] = previousSlot.open.split(':').map(Number);
+      const [ch, cm] = previousSlot.close.split(':').map(Number);
+      const openMin = oh * 60 + om;
+      const closeMin = ch * 60 + cm;
+      if (closeMin <= openMin && nowMin < closeMin) {
+        return { isOpen: true, opensAt: previousSlot.open, closesAt: previousSlot.close, day, timezone, localTime: `${values.hour}:${values.minute}` };
+      }
+    }
+    return { isOpen: false, reason: `Closed on ${day}`, day, timezone, localTime: `${values.hour}:${values.minute}` };
+  }
+
+  /** Worldwide Standard #3: Allergen & Nutrition Info per Menu Item */
+  updateMenuItemNutrition(outletId, itemId, { calories, allergens = [], protein, carbs, fat, actor = 'ops_admin' }) {
+    const o = this.outlets.get(outletId);
+    const it = o?.menu.find((m) => m.itemId === itemId);
+    if (!it) throw new Error('Menu item not found');
+    it.nutrition = { calories: Number(calories) || null, protein: protein || null, carbs: carbs || null, fat: fat || null };
+    it.allergens = allergens; // e.g. ['GLUTEN', 'DAIRY', 'NUTS', 'SOY', 'EGGS']
+    this._audit('MENU_NUTRITION_UPDATED', actor, { outletId, itemId, allergens });
+    this._saveState();
+    return it;
+  }
+
+  /** Worldwide Standard #4: Favorites — Save/Unsave Dishes & Restaurants */
+  toggleFavorite(userId, { type, id }) {
+    // type: 'dish' | 'outlet'
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    if (!u.favorites) u.favorites = { dishes: [], outlets: [] };
+    const list = type === 'outlet' ? u.favorites.outlets : u.favorites.dishes;
+    const idx = list.indexOf(id);
+    if (idx === -1) { list.push(id); }
+    else { list.splice(idx, 1); }
+    this._saveState();
+    return { userId, favorites: u.favorites, action: idx === -1 ? 'ADDED' : 'REMOVED' };
+  }
+
+  getFavorites(userId) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    const favs = u.favorites || { dishes: [], outlets: [] };
+    const outletDetails = favs.outlets.map((id) => this.outlets.get(id)).filter(Boolean).map((o) => ({ outletId: o.outletId, name: o.name, rating: o.rating }));
+    return { userId, favoriteOutlets: outletDetails, favoriteDishIds: favs.dishes };
+  }
+
+  /** Worldwide Standard #5: Full Order History */
+  getOrderHistory(userId, { page = 1, limit = 10, status = 'ALL', search = '' } = {}) {
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(limit) || 10)));
+    const normalizedStatus = String(status).toUpperCase();
+    const query = String(search).trim().toLowerCase();
+    const all = [...this.orders.values()]
+      .filter((order) => order.userId === userId)
+      .filter((order) => {
+        const orderStatus = String(order.status || '').toUpperCase();
+        if (normalizedStatus === 'ACTIVE' && ['FULFILLED', 'CANCELLED', 'CANCELLED_ITEM_OOS', 'REFUNDED', 'AUTOREFUNDED (IOT <55°C)'].includes(orderStatus)) return false;
+        if (normalizedStatus === 'FULFILLED' && orderStatus !== 'FULFILLED') return false;
+        if (normalizedStatus === 'CANCELLED' && !['CANCELLED', 'CANCELLED_ITEM_OOS', 'REFUNDED', 'AUTOREFUNDED (IOT <55°C)'].includes(orderStatus)) return false;
+        if (!['ALL', 'ACTIVE', 'FULFILLED', 'CANCELLED'].includes(normalizedStatus)) return false;
+        return !query || [order.orderId, order.itemName, order.dishName].some((value) => String(value || '').toLowerCase().includes(query));
+      })
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const start = (safePage - 1) * safeLimit;
+    return { userId, total: all.length, page: safePage, limit: safeLimit, orders: all.slice(start, start + safeLimit) };
+  }
+
+  /** Worldwide Standard #6: Dark / Ghost Kitchen outlet type */
+  setOutletType(outletId, { outletType, actor = 'ops_admin' }) {
+    // outletType: 'DINE_IN' | 'DELIVERY_ONLY' | 'GHOST_KITCHEN' | 'CLOUD_KITCHEN'
+    const o = this.outlets.get(outletId);
+    if (!o) throw new Error('Outlet not found');
+    const valid = ['DINE_IN', 'DELIVERY_ONLY', 'GHOST_KITCHEN', 'CLOUD_KITCHEN'];
+    if (!valid.includes(outletType)) throw new Error('Invalid outlet type');
+    o.outletType = outletType;
+    this._audit('OUTLET_TYPE_UPDATED', actor, { outletId, outletType });
+    this._saveState();
+    return o;
+  }
+
+  /** Worldwide Standard #7: Surge / Dynamic Delivery Fee (peak hour pricing) */
+  computeDynamicDeliveryFee({ h3Cell = SECTOR_78_H3.RES9_TOWER_B, dropMode = 'DOORSTEP', baseFeeInr = 20, timezone = this.config.defaultTimeZone || 'UTC' } = {}) {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const hour = Number(parts.find((part) => part.type === 'hour')?.value);
+    const isPeak = (hour >= 12 && hour <= 14) || (hour >= 19 && hour <= 22);
+    const activeWavesInCell = h3Cell ? [...this.waves.values()].filter((w) => w.h3Cell === h3Cell && w.status === 'Open').length : 0;
+    const surgeMultiplier = isPeak && activeWavesInCell < 2 ? 1.5 : 1.0;
+    if (dropMode === 'HUB_DROP') return { feeInr: 0, surgeActive: false, surgeMultiplier: 1.0, timezone, dropMode };
+    const feeInr = Number((baseFeeInr * surgeMultiplier).toFixed(2));
+    return { feeInr, surgeActive: surgeMultiplier > 1.0, surgeMultiplier, isPeakHour: isPeak, timezone, dropMode };
+  }
+
+  /** Worldwide Standard #8: Multi-Language / i18n Locale Preference */
+  setUserLocale(userId, { locale, timezone }) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    if (locale !== undefined) {
+      if (typeof locale !== 'string' || !locale.trim()) throw new Error('Locale is required');
+      new Intl.DateTimeFormat(locale);
+      u.locale = locale;
+    }
+    if (timezone !== undefined) {
+      if (typeof timezone !== 'string' || !timezone.trim()) throw new Error('Time zone is required');
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+      u.timezone = timezone;
+    }
+    this._saveState();
+    return { userId, locale: u.locale, timezone: u.timezone };
+  }
+
+  /** Worldwide Standard #9: Accessibility Mode */
+  setAccessibilityPreferences(userId, { screenReader = false, highContrast = false, largeFonts = false }) {
+    const u = this.users.get(userId);
+    if (!u) throw new Error('User not found');
+    u.accessibility = { screenReader: Boolean(screenReader), highContrast: Boolean(highContrast), largeFonts: Boolean(largeFonts) };
+    this._saveState();
+    return { userId, accessibility: u.accessibility };
+  }
+
+  /** Worldwide Standard #10: Carbon Footprint Tracker */
+  getCarbonFootprintSummary(userId) {
+    const userOrders = [...this.orders.values()].filter((o) => o.userId === userId && o.status === 'Fulfilled');
+    // Estimates: Hub Drop = 0.05 kg CO2 saved vs solo; Wave order = 0.12 kg CO2 saved vs solo delivery
+    let co2SavedKg = 0;
+    let hubDropCount = 0;
+    let waveOrderCount = 0;
+    let steelTiffinCount = (this.steelTiffins.get(userId)?.returned || 0);
+    for (const o of userOrders) {
+      if (o.dropMode === 'HUB_DROP') { co2SavedKg += 0.05; hubDropCount++; }
+      const wave = this.waves.get(o.waveId);
+      if (wave && wave.members.length >= 3) { co2SavedKg += 0.12; waveOrderCount++; }
+    }
+    co2SavedKg += steelTiffinCount * 0.08; // reusable tiffin saves ~80g plastic CO2
+    return {
+      userId,
+      co2SavedKg: Number(co2SavedKg.toFixed(3)),
+      hubDropOrders: hubDropCount,
+      waveOrders: waveOrderCount,
+      steelTiffinsReturned: steelTiffinCount,
+      treesEquivalent: Number((co2SavedKg / 21).toFixed(4)), // 1 tree absorbs ~21kg CO2/year
+      badge: co2SavedKg >= 5 ? '🌳 Eco Champion' : co2SavedKg >= 1 ? '🌱 Green Rider' : '♻️ Eco Starter',
+    };
+  }
+
+  getRiderCarbonFootprintSummary(riderId) {
+    const routes = [...this.routes.values()].filter((route) => route.riderId === riderId);
+    const completedOrders = [...new Set(routes.flatMap((route) => (route.stops || []).flatMap((stop) => stop.orderIds || [])))]
+      .map((orderId) => this.orders.get(orderId))
+      .filter((order) => order?.status === 'Fulfilled');
+    const hubDropOrders = completedOrders.filter((order) => order.dropMode === 'HUB_DROP').length;
+    const waveOrders = completedOrders.filter((order) => (this.waves.get(order.waveId)?.members.length || 0) >= 3).length;
+    const co2SavedKg = hubDropOrders * 0.05 + waveOrders * 0.12;
+    return {
+      riderId,
+      completedDeliveries: completedOrders.length,
+      hubDropOrders,
+      waveOrders,
+      co2SavedKg: Number(co2SavedKg.toFixed(3)),
+      treesEquivalent: Number((co2SavedKg / 21).toFixed(4)),
+      badge: co2SavedKg >= 5 ? '🌳 Eco Champion' : co2SavedKg >= 1 ? '🌱 Green Rider' : '♻️ Eco Starter',
+    };
   }
 
   /** Worldwide Standard: Customer Wallet Top-Up */

@@ -7,6 +7,7 @@
 [![Mobile API](https://img.shields.io/badge/Mobile%20Apps-External%20Kotlin%20%26%20Swift%20Team%20(OpenAPI%203.1)-7F52FF)](#11-core-api--event-contracts)
 [![Architecture](https://img.shields.io/badge/Architecture-Temporal.io%20%7C%20TigerBeetle%20%7C%20Uber%20H3-FF4D00)](#7-system--solution-architecture)
 [![Compliance](https://img.shields.io/badge/Compliance-DPDP%202023%20%7C%20ONDC%20Ready-10B981)](#12-security-dpdp-2023-compliance--slas)
+[![Global Features](https://img.shields.io/badge/Global%20Features-Live%20ETA%20%7C%20Allergens%20%7C%20Ghost%20Kitchen%20%7C%20Carbon%20Tracker-6366F1)](#14-worldwide-feature-additions)
 
 > **Order together. Unlock kitchen batch savings. Pay fairly. Zero wasted trips.**  
 > *Preference-Led Discovery • Uber H3 Spatial Matching • Temporal.io Durable Sagas • TigerBeetle Ledger • Corridor & Smart-Locker Fulfilment*
@@ -55,6 +56,7 @@ node backend/api/src/server.mjs
 11. [Core API & Event Contracts](#11-core-api--event-contracts)
 12. [Security, DPDP 2023 Compliance & SLAs](#12-security-dpdp-2023-compliance--slas)
 13. [Unit Economics, Roadmap & Acceptance Criteria](#13-unit-economics-roadmap--acceptance-criteria)
+14. [Worldwide Feature Additions](#14-worldwide-feature-additions)
 
 ---
 
@@ -78,6 +80,13 @@ node backend/api/src/server.mjs
 | **Food Warmth SLA** | Blind batching; cold fries & soggy dosas | **Food-Decay VRP Caps + IoT 66°C Crate Telemetry** |
 | **Dietary Trust** | Basic Veg/Non-Veg toggle only | **Pure Veg Kitchen Shield** (auto-suspended on violation) |
 | **Failure Refunds** | Slow chatbot escalation | **Temporal Saga + IoT 60-Sec Auto-Refund** |
+| **Live Order Tracking** | Basic status updates | **Real-time Rider GPS + Phase-wise ETA** (`/v1/orders/:id/track`) |
+| **Allergen Info** | None / basic labels | **Per-item Allergen Tags + Calorie/Macro Nutrition** |
+| **Ghost Kitchen** | Not supported | **GHOST_KITCHEN / CLOUD_KITCHEN outlet type** |
+| **Surge Pricing** | Opaque surge | **Transparent Peak-Hour Dynamic Fee** (Hub Drop always ₹0) |
+| **Carbon Tracking** | None | **CO₂ Saved per Wave/Hub-Drop + Eco Badge** |
+| **Accessibility** | Minimal | **Screen Reader, High Contrast, Large Font preferences** |
+| **i18n / Locale** | English only | **Multi-language locale + timezone per user** |
 
 ---
 
@@ -109,6 +118,18 @@ node backend/api/src/server.mjs
 14. **Flash Surplus Waves ("Wave Roulette"):** Shift-end 40–50% off surplus batches (15-min cutoff) protected by **Redis Redlock** inventory locks.
 15. **Durable Workflow Sagas (Temporal.io) + TigerBeetle Ledger:** Zero lost cutoffs, two-phase pending holds without RDBMS row locks, and deterministic compensation sagas.
 16. **Agentic AI Voice-to-Wave (LangGraph + MCP):** Planner Agent validates dietary shield, H3 wave state & thermal SLA; Executor Agent stages cart for 1-tap UPI confirmation.
+
+### Pillar E — Worldwide Standard Features (Added)
+17. **Live Order ETA & Rider GPS Tracking:** Phase-wise ETA (`Preparing → Dispatched → Delivered`) with simulated rider coordinates and IoT crate temp — `/v1/orders/:id/track`.
+18. **Restaurant Operating Hours:** Per-outlet weekly schedule (`open`/`close` per day); `isOutletOpen()` auto-checks current time — `/v1/outlets/:id/is-open`.
+19. **Allergen & Nutrition Info:** Per-menu-item `allergens[]` (GLUTEN, DAIRY, NUTS, SOY, EGGS) + calorie/macro fields — `/v1/outlets/:id/menu/:itemId/nutrition`.
+20. **Favorites / Wishlist:** Toggle-save favourite dishes and outlets per user — `/v1/favorites/toggle`, `/v1/favorites/:userId`.
+21. **Full Order History with Pagination:** Paginated order history per user — `/v1/orders/history/:userId?page=1&limit=10`.
+22. **Ghost Kitchen / Cloud Kitchen Outlet Type:** `DINE_IN` | `DELIVERY_ONLY` | `GHOST_KITCHEN` | `CLOUD_KITCHEN` outlet classification — `/v1/outlets/:id/type`.
+23. **Surge / Dynamic Delivery Fee:** Peak-hour (12–14h, 19–22h) transparent surge multiplier (1.5×) when wave density is low; Hub Drop always ₹0 — `/v1/delivery/fee`.
+24. **Multi-Language i18n Locale:** Per-user `locale` (`en-IN`, `hi-IN`, `ta-IN`, `te-IN`, etc.) and `timezone` preference — `/v1/users/locale`.
+25. **Accessibility Mode:** Per-user `screenReader`, `highContrast`, `largeFonts` flags for WCAG 2.1 AA compliance — `/v1/users/accessibility`.
+26. **Carbon Footprint Tracker:** CO₂ saved per Hub Drop (0.05 kg), Wave order (0.12 kg), Steel Tiffin return (0.08 kg); Eco Badge (`🌱 Green Rider`, `🌳 Eco Champion`) — `/v1/users/:id/carbon-footprint`.
 
 ---
 
@@ -152,10 +173,10 @@ A Meal Wave forms or accepts a joiner **only if all 8 constraints pass**:
 
 ## 4. Portal Capabilities (Customer, KDS, Rider, Admin & AI)
 
-- **Customer Web (`/`):** Responsive multi-device UI, cinematic dish-reel guest landing page, Swiggy/Zomato-style dual location & dish search with live browser GPS detection, Mobile OTP login (`1234`), mandatory Dietary Shield (`Veg`, `Non-Veg`, `Both`, `Pure Veg Kitchen`, `Jain`), 15+ category discovery, Discovery Sort & Quick Filters (`Rating 4.3+`, `Fastest`, `Low to High`, `❤️ Favorites`), clickable **Restaurant Storefront & Menu Modal**, **Dish Customization & Add-ons** (Portion, Spice, Extras), Meal Wave invitation with **🔗 Share Wave** invite link & Tier 2/3 cashback, multi-restaurant Feast Cart, MealPass Gold, **Scheduled Delivery (`ASAP` / Future Slots)**, **Contactless Leave-at-Door**, 1-tap selectable coupons (`NOMNOM50`, `WELCOME30`, `UPI20`), Delivery Partner Tip (`₹10–₹50`), **Customer Wallet UPI Top-Up**, UPI/Card/Cash checkout, downloadable GST PDF Invoice (`pdfInvoice.js`), **Self-Service Order Cancel + Instant Wallet Refund**, 1-tap `🔁 Reorder`, interactive 1–5★ Star Rating modal, live order tracking, support tickets with photo evidence upload, and floating icon-only **Nom Nom AI Chatbot (`EN | Hinglish`)**.
-- **Restaurant Partner & KDS (`/restaurant`):** Cinematic food-video partner login & 3-step KYC onboarding, Consolidated Meal Wave Batch Tickets (`✓ Accept`, `🔥 Preparing`, `📦 Ready & Dispatch`, `OOS Auto-Refund`), 80mm thermal **KOT Print & Preview Modal**, Menu CRUD, 45% Flash Surplus launcher, and commercial `₹20/order` usage rental invoice.
+- **Customer Web (`/`):** Responsive multi-device UI, cinematic dish-reel guest landing page, Swiggy/Zomato-style dual location & dish search with live browser GPS detection, Mobile OTP login (`1234`), mandatory Dietary Shield (`Veg`, `Non-Veg`, `Both`, `Pure Veg Kitchen`, `Jain`), 15+ category discovery, Discovery Sort & Quick Filters (`Rating 4.3+`, `Fastest`, `Low to High`, `❤️ Favorites`), clickable **Restaurant Storefront & Menu Modal**, **Dish Customization & Add-ons** (Portion, Spice, Extras), Meal Wave invitation with **🔗 Share Wave** invite link & Tier 2/3 cashback, multi-restaurant Feast Cart, MealPass Gold, **Scheduled Delivery (`ASAP` / Future Slots)**, **Contactless Leave-at-Door**, 1-tap selectable coupons (`NOMNOM50`, `WELCOME30`, `UPI20`), Delivery Partner Tip (`₹10–₹50`), **Customer Wallet UPI Top-Up**, UPI/Card/Cash checkout, downloadable GST PDF Invoice (`pdfInvoice.js`), **Self-Service Order Cancel + Instant Wallet Refund**, 1-tap `🔁 Reorder`, interactive 1–5★ Star Rating modal, **Live Order ETA & Rider GPS Tracking**, **Allergen & Nutrition Info per dish**, **Favorites (Dishes & Restaurants)**, **Full Order History**, **Carbon Footprint Badge**, **Accessibility Mode**, support tickets with photo evidence upload, and floating icon-only **Nom Nom AI Chatbot (`EN | Hinglish`)**.
+- **Restaurant Partner & KDS (`/restaurant`):** Cinematic food-video partner login & 3-step KYC onboarding, Consolidated Meal Wave Batch Tickets (`✓ Accept`, `🔥 Preparing`, `📦 Ready & Dispatch`, `OOS Auto-Refund`), 80mm thermal **KOT Print & Preview Modal**, Menu CRUD with **Allergen & Nutrition fields**, **Operating Hours Schedule**, **Ghost/Cloud Kitchen type**, 45% Flash Surplus launcher, and commercial `₹20/order` usage rental invoice.
 - **Delivery Partner Web (`/rider`):** Cinematic fleet login & 3-step KYC onboarding, Corridor & Gate Hub-Drop route manifest, QR batch pickup scan, decay-aware stop sequencing, live IoT crate temperature monitor (`66.2°C`), instant UPI payouts, and 6-digit OTP/QR Proof of Delivery.
-- **Enterprise RBAC Admin (`/admin`):** Cinematic Ops Console login (PIN & OTP), 5-role RBAC (`SUPER_ADMIN`, `OPS_ADMIN`, `FINANCE_ADMIN`, `SUPPORT_ADMIN`, `CONFIG_ADMIN`), full CRUD across Users, Outlets, Menus, Waves & Riders, Rider KYC & Restaurant Onboarding approvals, Support Ticket resolution with photo preview, Maker-Checker `₹20/order` Pricing Engine, Double-Entry Ledger CSV Export, H3 Rule Builder, and live **AI Ripple Demand Forecaster & MCP Tools** overview.
+- **Enterprise RBAC Admin (`/admin`):** Cinematic Ops Console login (PIN & OTP), 5-role RBAC (`SUPER_ADMIN`, `OPS_ADMIN`, `FINANCE_ADMIN`, `SUPPORT_ADMIN`, `CONFIG_ADMIN`), full CRUD across Users, Outlets, Menus, Waves & Riders, Rider KYC & Restaurant Onboarding approvals, Support Ticket resolution with photo preview, Maker-Checker `₹20/order` Pricing Engine, Double-Entry Ledger CSV Export, H3 Rule Builder, **Surge Fee Monitor**, **Outlet Type & Hours Management**, and live **AI Ripple Demand Forecaster & MCP Tools** overview.
 - **Agentic AI & Ripple Intelligence (`/v1/ai/*`):** Bilingual **EN/Hinglish AI Concierge Chatbot** (`/v1/ai/chat`), Voice-to-Wave Planner (`/v1/ai/voice-order`) + Human-in-the-Loop UPI Executor (`/v1/ai/voice-order/execute`, BRL-004), H3 Spatio-Temporal Demand Forecaster (`/v1/ai/demand-forecast`), Semantic Dish Clustering (`/v1/ai/dish-cluster`), AI Insights (`/v1/ai/insights`), and MCP Tool Registry (`/v1/ai/mcp/tools`, `/v1/ai/mcp/call`).
 
 ---
@@ -549,6 +570,42 @@ All Web Portals and External Native Mobile Apps (Kotlin / Swift) consume the sam
 - **India DPDP Act 2023:** Explicit consent for location, intent matching, and Anchor nudges; 1-tap withdrawal & right-to-erasure (anonymising PII while preserving statutory tax/ledger records).
 - **Zero Peer PII & PCI-DSS:** Wave cards show anonymised counts only; payment gateway tokenisation only; immutable RBAC audit logs.
 - **Target SLAs:** Search `< 50 ms` (p95) • H3 Wave Match `< 120 ms` (p95) • Checkout Availability `99.95%` • WCAG 2.1 AA dietary accessibility • OpenTelemetry `trace_id` across `intent_id -> wave_id -> route_id -> ledger_entry_id`.
+
+---
+
+---
+
+## 14. Worldwide Feature Additions
+
+The following 10 globally standard food-delivery features were identified as missing and have been implemented across `backend/api/src/engine.mjs` and `backend/api/src/server.mjs`:
+
+| # | Feature | API Endpoint | Engine Method |
+| :--- | :--- | :--- | :--- |
+| **WF-001** | **Live Order ETA & Rider GPS Tracking** — Phase-wise ETA with simulated rider coordinates and IoT crate temp | `GET /v1/orders/:id/track` | `getLiveOrderTracking(orderId)` |
+| **WF-002** | **Restaurant Operating Hours** — Weekly open/close schedule; real-time `isOpen` check | `PUT /v1/outlets/:id/hours` · `GET /v1/outlets/:id/is-open` | `setOutletHours()` · `isOutletOpen()` |
+| **WF-003** | **Allergen & Nutrition Info** — Per-item `allergens[]` (GLUTEN, DAIRY, NUTS, SOY, EGGS) + calories/macros | `PUT /v1/outlets/:id/menu/:itemId/nutrition` | `updateMenuItemNutrition()` |
+| **WF-004** | **Favorites / Wishlist** — Toggle-save favourite dishes and outlets; zero PII in wave APIs | `POST /v1/favorites/toggle` · `GET /v1/favorites/:userId` | `toggleFavorite()` · `getFavorites()` |
+| **WF-005** | **Full Order History with Pagination** — Sorted, paginated order history per user | `GET /v1/orders/history/:userId?page=1&limit=10` | `getOrderHistory()` |
+| **WF-006** | **Ghost Kitchen / Cloud Kitchen Outlet Type** — `DINE_IN` \| `DELIVERY_ONLY` \| `GHOST_KITCHEN` \| `CLOUD_KITCHEN` | `PUT /v1/outlets/:id/type` | `setOutletType()` |
+| **WF-007** | **Surge / Dynamic Delivery Fee** — Transparent 1.5× peak-hour multiplier when wave density is low; Hub Drop always ₹0 | `GET /v1/delivery/fee?h3Cell=&dropMode=` | `computeDynamicDeliveryFee()` |
+| **WF-008** | **Multi-Language i18n Locale** — Per-user `locale` (`en-IN`, `hi-IN`, `ta-IN`, `te-IN`, `en-US`, etc.) + `timezone` | `PUT /v1/users/locale` | `setUserLocale()` |
+| **WF-009** | **Accessibility Mode** — Per-user `screenReader`, `highContrast`, `largeFonts` flags for WCAG 2.1 AA | `PUT /v1/users/accessibility` | `setAccessibilityPreferences()` |
+| **WF-010** | **Carbon Footprint Tracker** — CO₂ saved per Hub Drop (0.05 kg), Wave order (0.12 kg), Steel Tiffin return (0.08 kg); Eco Badge | `GET /v1/users/:id/carbon-footprint` | `getCarbonFootprintSummary()` |
+
+### Why These Were Missing
+
+| Gap Area | Global Standard (DoorDash / Uber Eats / Grab / Deliveroo) | Nom Nom Before |
+| :--- | :--- | :--- |
+| **Order Tracking** | Real-time map with rider GPS + ETA phases | Status field only, no ETA |
+| **Restaurant Hours** | Open/Closed badge, schedule-based search filtering | No schedule, assumed always open |
+| **Allergen Info** | Mandatory in EU (FIC Regulation), UK, US | No allergen or calorie data |
+| **Favorites** | Core retention feature on every global app | No wishlist/save feature |
+| **Order History** | Paginated history, reorder from history | Orders existed but no history API |
+| **Ghost Kitchen** | Major growth segment (Rebel Foods, Faasos model) | No outlet type classification |
+| **Surge Pricing** | Transparent surge shown to user before checkout | No dynamic fee logic |
+| **i18n / Locale** | Multi-language mandatory for Tier-2/3 India cities | English/Hinglish chatbot only |
+| **Accessibility** | WCAG 2.1 AA required for enterprise & govt contracts | No accessibility preference store |
+| **Carbon Tracking** | Deliveroo, Grab, Swiggy Instamart all have eco badges | Steel Tiffin existed but no CO₂ metric |
 
 ---
 

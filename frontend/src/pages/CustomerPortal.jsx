@@ -65,6 +65,7 @@ export default function CustomerPortal() {
   const [favItems, setFavItems] = useState(() => {
     try { return JSON.parse(localStorage.getItem('nn_favs') || '[]'); } catch { return []; }
   });
+  const [favOutlets, setFavOutlets] = useState([]);
   const [riderTip, setRiderTip] = useState(0);
   const [scheduledSlot, setScheduledSlot] = useState('ASAP');
   const [contactlessDrop, setContactlessDrop] = useState(false);
@@ -94,6 +95,191 @@ export default function CustomerPortal() {
     },
   ]);
   const [toast, setToast] = useState('');
+
+  // Dark Mode
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('nn_dark') === 'true');
+  useEffect(() => { document.documentElement.classList.toggle('dark', darkMode); localStorage.setItem('nn_dark', String(darkMode)); }, [darkMode]);
+
+  // Notification Preferences
+  const [notifPrefs, setNotifPrefs] = useState(() => { try { return JSON.parse(localStorage.getItem('nn_notif') || '{"waveInvites":true,"orderUpdates":true,"promos":true,"anchorNudges":true}'); } catch { return { waveInvites: true, orderUpdates: true, promos: true, anchorNudges: true }; } });
+  const [showNotifModal, setShowNotifModal] = useState(false);
+  const saveNotifPrefs = (prefs) => { setNotifPrefs(prefs); localStorage.setItem('nn_notif', JSON.stringify(prefs)); showToast('Notification preferences saved!'); };
+
+  // Order History Filter & Search
+  const [orderHistoryFilter, setOrderHistoryFilter] = useState('ALL');
+  const [orderHistorySearch, setOrderHistorySearch] = useState('');
+
+  // Referral Program
+  const [referralData, setReferralData] = useState(null);
+  const [showReferralModal, setShowReferralModal] = useState(false);
+  const [referralCodeInput, setReferralCodeInput] = useState('');
+  const loadReferral = async () => { if (!authUser) return; const r = await api(`/v1/referral/${authUser}/code`).catch(() => null); setReferralData(r); };
+
+  // Loyalty Points
+  const [loyaltyData, setLoyaltyData] = useState(null);
+  const [showLoyaltyModal, setShowLoyaltyModal] = useState(false);
+  const [redeemPoints, setRedeemPoints] = useState(100);
+  const loadLoyalty = async () => { if (!authUser) return; const l = await api(`/v1/loyalty/${authUser}`).catch(() => null); setLoyaltyData(l); };
+
+  useEffect(() => {
+    if (authUser) {
+      loadLoyalty();
+      loadCarbon();
+      loadFavorites();
+    } else {
+      setFavOutlets([]);
+      setPagedOrders([]);
+      setOrderHistoryTotal(0);
+    }
+  }, [authUser]);
+
+  // Multi-Language — synced to backend
+  const [appLang, setAppLang] = useState(() => localStorage.getItem('nn_lang') || 'en');
+  const LANGS = { en: 'English', hi: 'Hindi', ar: 'Arabic', fr: 'Francais', es: 'Espanol' };
+  const localeByLanguage = { en: 'en-IN', hi: 'hi-IN', ar: 'ar-AE', fr: 'fr-FR', es: 'es-ES' };
+  const switchLocale = async (lang) => {
+    setAppLang(lang); localStorage.setItem('nn_lang', lang);
+    const locale = localeByLanguage[lang] || 'en-IN';
+    document.documentElement.lang = locale;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    if (authUser) {
+      try {
+        await api('/v1/users/locale', 'PUT', {
+          userId: authUser,
+          locale,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        });
+      } catch (e) {
+        showToast(`Could not save language preference: ${e.message}`);
+      }
+    }
+  };
+
+  // Carbon Footprint
+  const [carbonData, setCarbonData] = useState(null);
+  const loadCarbon = async () => { if (!authUser) return; const c = await api(`/v1/users/${authUser}/carbon-footprint`).catch(() => null); setCarbonData(c); };
+
+  // Accessibility
+  const [accessibilityPrefs, setAccessibilityPrefs] = useState(() => { try { return JSON.parse(localStorage.getItem('nn_a11y') || '{"screenReader":false,"highContrast":false,"largeFonts":false}'); } catch { return { screenReader: false, highContrast: false, largeFonts: false }; } });
+  const [showA11yModal, setShowA11yModal] = useState(false);
+  useEffect(() => {
+    document.documentElement.classList.toggle('high-contrast', accessibilityPrefs.highContrast);
+    document.documentElement.classList.toggle('large-fonts', accessibilityPrefs.largeFonts);
+  }, [accessibilityPrefs]);
+
+  const saveAccessibility = async (prefs) => {
+    setAccessibilityPrefs(prefs); localStorage.setItem('nn_a11y', JSON.stringify(prefs));
+    if (authUser) {
+      try {
+        await api('/v1/users/accessibility', 'PUT', { userId: authUser, ...prefs });
+      } catch (e) {
+        showToast(`Could not sync accessibility preferences: ${e.message}`);
+      }
+    }
+    document.documentElement.classList.toggle('high-contrast', prefs.highContrast);
+    document.documentElement.classList.toggle('large-fonts', prefs.largeFonts);
+    showToast('Accessibility preferences saved!');
+  };
+
+  // Live ETA — calls backend /v1/orders/:id/track
+  const [liveTracking, setLiveTracking] = useState(null);
+  const [trackingError, setTrackingError] = useState('');
+  const fetchLiveEta = async (orderId) => api(`/v1/orders/${orderId}/track`);
+  useEffect(() => {
+    if (!selectedOrderId || orderModalTab !== 'track') {
+      setLiveTracking(null);
+      setTrackingError('');
+      return undefined;
+    }
+    let active = true;
+    const updateTracking = async () => {
+      try {
+        const tracking = await fetchLiveEta(selectedOrderId);
+        if (active) {
+          setLiveTracking(tracking);
+          setTrackingError('');
+        }
+      } catch (e) {
+        if (active) setTrackingError(e.message);
+      }
+    };
+    updateTracking();
+    const timer = setInterval(updateTracking, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [selectedOrderId, orderModalTab]);
+
+  // Surge fee check
+  const [surgeInfo, setSurgeInfo] = useState(null);
+  const checkSurgeFee = async (dropMode = 'DOORSTEP') => {
+    const params = new URLSearchParams({ dropMode });
+    if (matchedWave?.h3_cell) params.set('h3Cell', matchedWave.h3_cell);
+    try {
+      const fee = await api(`/v1/delivery/fee?${params}`);
+      setSurgeInfo({ ...fee, dropMode });
+      return fee;
+    } catch (e) {
+      setSurgeInfo(null);
+      showToast(`Could not check delivery fee: ${e.message}`);
+      return null;
+    }
+  };
+  const getDeliveryFee = (dropMode) => {
+    if (dropMode === 'HUB_DROP') return 0;
+    return surgeInfo?.dropMode === dropMode ? surgeInfo.feeInr : 20;
+  };
+
+  // Favorites — backend synced
+  const loadFavorites = async () => {
+    try {
+      const favorites = await api(`/v1/favorites/${authUser}`);
+      const dishesSaved = favorites.favoriteDishIds || [];
+      const outletsSaved = (favorites.favoriteOutlets || []).map((outlet) => outlet.outletId);
+      setFavItems(dishesSaved);
+      setFavOutlets(outletsSaved);
+      localStorage.setItem('nn_favs', JSON.stringify(dishesSaved));
+    } catch (e) {
+      showToast(`Could not load favorites: ${e.message}`);
+    }
+  };
+
+  const toggleFavoriteBackend = async (type, id) => {
+    if (!authUser) { showToast('Sign in to save favorites'); return; }
+    try {
+      const result = await api('/v1/favorites/toggle', 'POST', { userId: authUser, type, id });
+      const dishesSaved = result.favorites?.dishes || [];
+      const outletsSaved = result.favorites?.outlets || [];
+      setFavItems(dishesSaved);
+      setFavOutlets(outletsSaved);
+      localStorage.setItem('nn_favs', JSON.stringify(dishesSaved));
+    } catch (e) {
+      showToast(`Could not update favorite: ${e.message}`);
+    }
+  };
+
+  // Order History paginated
+  const [orderHistoryPage, setOrderHistoryPage] = useState(1);
+  const [orderHistoryTotal, setOrderHistoryTotal] = useState(0);
+  const [pagedOrders, setPagedOrders] = useState([]);
+  const loadOrderHistory = async (page = 1, filter = orderHistoryFilter, search = orderHistorySearch) => {
+    if (!authUser) return;
+    const params = new URLSearchParams({ page: String(page), limit: '10', status: filter, search });
+    try {
+      const history = await api(`/v1/orders/history/${authUser}?${params}`);
+      setPagedOrders(history.orders || []);
+      setOrderHistoryTotal(history.total || 0);
+      setOrderHistoryPage(page);
+    } catch (e) {
+      showToast(`Could not load order history: ${e.message}`);
+    }
+  };
+  useEffect(() => {
+    if (!authUser) return undefined;
+    const timer = setTimeout(() => loadOrderHistory(1), 250);
+    return () => clearTimeout(timer);
+  }, [authUser, orderHistoryFilter, orderHistorySearch]);
 
   const switchChatLang = (nextLang) => {
     setChatLang(nextLang);
@@ -207,6 +393,8 @@ export default function CustomerPortal() {
   useEffect(() => {
     refreshAll(authUser || 'guest', foodMode, pureVegOnly, isJain, query, coords);
   }, [authUser, coords]);
+
+  useEffect(() => { if (authUser) checkSurgeFee(cartDropMode); }, [cartDropMode, authUser, matchedWave?.h3_cell]);
 
   const requireAuth = () => {
     if (authUser) return true;
@@ -336,6 +524,7 @@ export default function CustomerPortal() {
       setCheckoutStep('success');
       showToast(`🎉 Payment Successful (${paymentMethod})! Order Confirmed.`);
       await refreshAll(authUser);
+      await loadOrderHistory(1);
     } catch (e) {
       showToast(`⚠️ ${e.message}`);
     } finally {
@@ -400,6 +589,17 @@ export default function CustomerPortal() {
   const activeMealPass = authUser ? (state.mealPasses || []).find((m) => m.userId === authUser) : null;
   const currentUserObj = authUser ? (state.users || []).find((u) => u.userId === authUser) : null;
   const displayName = currentUserObj?.name && currentUserObj.name !== authUser ? currentUserObj.name : authUser;
+  useEffect(() => {
+    const savedLang = currentUserObj?.locale?.split('-')[0];
+    const lang = savedLang && localeByLanguage[savedLang] ? savedLang : appLang;
+    const locale = localeByLanguage[lang] || 'en-IN';
+    if (lang !== appLang) {
+      setAppLang(lang);
+      localStorage.setItem('nn_lang', lang);
+    }
+    document.documentElement.lang = locale;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [currentUserObj?.locale, appLang]);
   const walletBal = Number((state.balances?.[`wallet_${authUser}`]?.posted ?? state.balances?.[`wallet_${authUser}`] ?? 0).toFixed(2));
   const selectedOrder = selectedOrderId ? myOrders.find((o) => o.orderId === selectedOrderId) : null;
 
@@ -493,7 +693,7 @@ export default function CustomerPortal() {
       {/* Swiggy / Zomato 2-Step Checkout & Payment Gateway Modal */}
       {checkoutOpen && (() => {
         const itemsTotal = cart.reduce((s, c) => s + c.priceInr * c.qty, 0);
-        const delFee = cartDropMode === 'HUB_DROP' ? 0 : 20;
+        const delFee = getDeliveryFee(cartDropMode);
         const discount = appliedCoupon?.discountInr || 0;
         const gstInr = Number((Math.max(0, itemsTotal - discount) * 0.05).toFixed(2));
         const grandTotal = Number(Math.max(0, itemsTotal + delFee + gstInr + riderTip - discount).toFixed(2));
@@ -544,9 +744,10 @@ export default function CustomerPortal() {
                       ⚡ Gate Hub Drop (₹0)
                     </button>
                     <button onClick={() => setCartDropMode('DOORSTEP')} className={`py-2 px-3 rounded-xl border font-bold ${cartDropMode === 'DOORSTEP' ? 'bg-orange-50 border-[#F97316] text-[#F97316]' : 'bg-white text-stone-600'}`}>
-                      🛵 Doorstep (₹20)
+                      🛵 Doorstep (₹{getDeliveryFee('DOORSTEP')})
                     </button>
                   </div>
+                  {surgeInfo?.surgeActive && <div className="px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">⚡ Peak Surge: {surgeInfo.surgeMultiplier}× active</div>}
 
                   {/* Scheduled Delivery + Contactless Leave-at-Door */}
                   <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-2">
@@ -754,54 +955,33 @@ export default function CustomerPortal() {
               </div>
 
               {orderModalTab === 'track' && (() => {
-                const rest = (state.outlets || []).find((out) => out.outletId === selectedOrder.outletId);
-                const riderPct = norm === 'FULFILLED' ? 92 : norm === 'DISPATCHED' ? 72 : norm === 'PREPARING' ? 42 : 16;
-                const riderX = 60 + ((340 - 60) * riderPct) / 100;
-                const riderY = 108 - Math.sin((riderPct / 100) * Math.PI) * 34;
-                const mapsHref = `https://www.google.com/maps/dir/?api=1&origin=${rest?.lat || 28.5672},${rest?.lon || 77.3881}&destination=${coords?.lat || 28.5672},${coords?.lon || 77.3881}`;
+                const riderLocation = liveTracking?.riderLocation;
+                const mapsHref = riderLocation
+                  ? `https://www.google.com/maps/dir/?api=1&origin=${riderLocation.lat},${riderLocation.lon}&destination=${coords?.lat || ''},${coords?.lon || ''}`
+                  : null;
                 return (
                 <div className="space-y-3 text-xs">
-                  {/* Live GPS Route Tracking Map */}
-                  <div className="relative rounded-2xl overflow-hidden border border-stone-200 bg-[#ECFDF5] shadow-inner">
-                    <div className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-full bg-white/95 shadow text-[11px] font-extrabold text-stone-900 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                      {norm === 'FULFILLED' ? 'Delivered' : `ETA: ${norm === 'DISPATCHED' ? '6 mins' : '14 mins'} • Live GPS`}
+                  <div className="rounded-2xl border border-stone-200 bg-[#ECFDF5] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-extrabold text-stone-900">{liveTracking?.phase || (trackingError ? 'Live tracking unavailable' : 'Loading live order status…')}</div>
+                      {liveTracking?.etaMinutes !== undefined && liveTracking?.etaMinutes !== null && (
+                        <span className="px-2 py-1 rounded-full bg-white text-emerald-800 font-extrabold">ETA {liveTracking.etaMinutes} min</span>
+                      )}
                     </div>
-                    <a
-                      href={mapsHref}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-stone-900/90 hover:bg-stone-900 text-white text-[10px] font-bold shadow"
-                    >
-                      Open Maps ↗
-                    </a>
-                    <svg viewBox="0 0 400 155" className="w-full h-40 block">
-                      <rect width="400" height="155" fill="#F3F7F4" />
-                      {/* City Road Grid */}
-                      <path d="M0 40 H400 M0 85 H400 M0 125 H400 M75 0 V155 M175 0 V155 M285 0 V155" stroke="#E2E8F0" strokeWidth="6" />
-                      <path d="M0 40 H400 M0 85 H400 M0 125 H400 M75 0 V155 M175 0 V155 M285 0 V155" stroke="#FFFFFF" strokeWidth="2.5" />
-                      {/* H3 Corridor Zone */}
-                      <circle cx="340" cy="108" r="34" fill="#16A34A" fillOpacity="0.10" stroke="#16A34A" strokeDasharray="4 4" strokeWidth="1.2" />
-                      {/* Route Curve */}
-                      <path d="M60 108 Q200 38 340 108" fill="none" stroke="#CBD5E1" strokeWidth="5" strokeLinecap="round" />
-                      <path d="M60 108 Q200 38 340 108" fill="none" stroke="#F97316" strokeWidth="3" strokeDasharray="7 5" strokeLinecap="round" />
-                      {/* Restaurant Pin */}
-                      <circle cx="60" cy="108" r="11" fill="#F97316" />
-                      <text x="60" y="112" textAnchor="middle" fontSize="11" fill="#FFFFFF">🍽</text>
-                      <text x="60" y="132" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#334155">{(rest?.name || 'Kitchen').slice(0, 14)}</text>
-                      {/* Destination Pin */}
-                      <circle cx="340" cy="108" r="11" fill="#16A34A" />
-                      <text x="340" y="112" textAnchor="middle" fontSize="11" fill="#FFFFFF">📍</text>
-                      <text x="340" y="132" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#334155">{selectedOrder.dropMode === 'HUB_DROP' ? 'Gate Hub' : 'Your Location'}</text>
-                      {/* Moving Rider Pin */}
-                      <circle cx={riderX} cy={riderY} r="14" fill="#F97316" fillOpacity="0.22" />
-                      <circle cx={riderX} cy={riderY} r="10" fill="#1E293B" stroke="#FFFFFF" strokeWidth="2" />
-                      <text x={riderX} y={riderY + 4} textAnchor="middle" fontSize="10" fill="#FFFFFF">🛵</text>
-                    </svg>
+                    {trackingError && <p className="text-rose-700">Could not refresh tracking: {trackingError}</p>}
+                    {riderLocation ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>Rider location: {Number(riderLocation.lat).toFixed(5)}, {Number(riderLocation.lon).toFixed(5)}</span>
+                        <a href={mapsHref} target="_blank" rel="noreferrer" className="font-bold underline">Open Maps ↗</a>
+                      </div>
+                    ) : (
+                      <p className="text-stone-600">Rider GPS is not currently shared. Order status refreshes automatically every 15 seconds.</p>
+                    )}
+                    {liveTracking?.routeUpdatedAt && <p className="text-[10px] text-stone-500">Last route update: {new Date(liveTracking.routeUpdatedAt).toLocaleTimeString()}</p>}
                   </div>
 
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex justify-between items-center font-bold text-emerald-800">
-                    <span>🌡️ IoT Thermal Crate Guarantee: 66.2°C</span>
+                    <span>🌡️ IoT Thermal Crate: {liveTracking?.crateTempCelsius ?? '—'}°C</span>
                     {selectedOrder.lockerOtp && <span className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300">Locker OTP: {selectedOrder.lockerOtp}</span>}
                   </div>
                   <div className="space-y-2.5 pl-2">
@@ -1213,6 +1393,9 @@ export default function CustomerPortal() {
               </div>
 
               <div className="w-full sm:w-auto flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold">
+                <select aria-label="Preferred language" value={appLang} onChange={(e) => switchLocale(e.target.value)} className="px-2.5 py-1.5 rounded-xl bg-stone-100 border border-stone-200 text-stone-700">
+                  {Object.entries(LANGS).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                </select>
                 <button
                   onClick={() => setShowMealPassModal(true)}
                   className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl font-extrabold flex items-center gap-1 border whitespace-nowrap shrink-0 ${activeMealPass ? 'bg-amber-100 border-amber-400 text-amber-900' : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'}`}
@@ -1571,7 +1754,7 @@ export default function CustomerPortal() {
                 { id: 'rating', label: '★ Rating 4.3+' },
                 { id: 'fast', label: '⚡ Fastest' },
                 { id: 'price_asc', label: '₹ Low to High' },
-                { id: 'favs', label: `❤️ Favorites (${favItems.length})` },
+                { id: 'favs', label: `❤️ Favorites (${favItems.length + favOutlets.length})` },
               ].map((s) => (
                 <button
                   key={s.id}
@@ -1588,7 +1771,7 @@ export default function CustomerPortal() {
                 if (sortBy === 'rating') sortedDishes = sortedDishes.filter((d) => (d.rating || 4.4) >= 4.3).sort((a, b) => (b.rating || 0) - (a.rating || 0));
                 if (sortBy === 'fast') sortedDishes.sort((a, b) => (a.maxThermalDecayMin || 30) - (b.maxThermalDecayMin || 30));
                 if (sortBy === 'price_asc') sortedDishes.sort((a, b) => (a.priceInr || 0) - (b.priceInr || 0));
-                if (sortBy === 'favs') sortedDishes = sortedDishes.filter((d) => favItems.includes(d.itemId));
+                if (sortBy === 'favs') sortedDishes = sortedDishes.filter((d) => favItems.includes(d.itemId) || favOutlets.includes(d.outletId));
                 return sortedDishes;
               })().map((r) => {
                 const isFav = favItems.includes(r.itemId);
@@ -1602,11 +1785,7 @@ export default function CustomerPortal() {
                     <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          const next = isFav ? favItems.filter((id) => id !== r.itemId) : [...favItems, r.itemId];
-                          setFavItems(next);
-                          localStorage.setItem('nn_favs', JSON.stringify(next));
-                        }}
+                          onClick={() => toggleFavoriteBackend('dish', r.itemId)}
                         title={isFav ? 'Remove from Favorites' : 'Save to Favorites'}
                         className="w-7 h-7 rounded-full bg-white/95 shadow flex items-center justify-center text-xs hover:scale-110 transition"
                       >
@@ -1617,12 +1796,16 @@ export default function CustomerPortal() {
                   </div>
                   <div className="p-4">
                     <div className="font-extrabold text-sm">{r.name}</div>
-                    <div className="text-xs text-stone-500 mt-0.5">
-                      <button type="button" onClick={() => setStorefrontOutletId(r.outletId)} className="hover:text-[#059669] hover:underline font-semibold">{r.outletName}</button> • <span className="text-amber-500 font-bold">{r.rating} ★</span> {r.distanceKm !== null && r.distanceKm !== undefined ? `• ${r.distanceKm} km` : ''}
+                    <div className="text-xs text-stone-500 mt-0.5 flex items-center gap-1">
+                      <button type="button" onClick={() => setStorefrontOutletId(r.outletId)} className="hover:text-[#059669] hover:underline font-semibold">{r.outletName}</button>
+                      <button type="button" onClick={() => toggleFavoriteBackend('outlet', r.outletId)} title={favOutlets.includes(r.outletId) ? 'Remove restaurant from favorites' : 'Save restaurant to favorites'} aria-label={favOutlets.includes(r.outletId) ? 'Remove restaurant from favorites' : 'Save restaurant to favorites'}>{favOutlets.includes(r.outletId) ? '❤️' : '🤍'}</button>
+                      <span>• <span className="text-amber-500 font-bold">{r.rating} ★</span> {r.distanceKm !== null && r.distanceKm !== undefined ? `• ${r.distanceKm} km` : ''}</span>
                     </div>
                     <div className="mt-2">
                       <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">✓ Dine-In Price Parity</span>
-                    </div>
+                    {r.allergens?.length > 0 && <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold" title={r.allergens.join(', ')}>⚠️ {r.allergens.length} Allergen{r.allergens.length > 1 ? 's' : ''}</span>}
+                    {r.nutrition?.calories && <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold">{r.nutrition.calories} kcal</span>}
+                  </div>
                     <div className="mt-2.5 flex justify-between items-center">
                       <div>
                         <span className="font-extrabold text-base">₹{r.priceInr}</span>
@@ -1696,7 +1879,7 @@ export default function CustomerPortal() {
                       ⚡ Gate Hub Drop (₹0)
                     </button>
                     <button onClick={() => setCartDropMode('DOORSTEP')} className={`py-2 px-2.5 rounded-xl border font-bold ${cartDropMode === 'DOORSTEP' ? 'bg-orange-50 border-[#F97316] text-[#F97316]' : 'bg-white text-stone-600'}`}>
-                      🛵 Doorstep (₹20)
+                      🛵 Doorstep (₹{getDeliveryFee('DOORSTEP')})
                     </button>
                   </div>
 
@@ -1713,7 +1896,7 @@ export default function CustomerPortal() {
 
                   {(() => {
                     const itemsTotal = cart.reduce((s, c) => s + c.priceInr * c.qty, 0);
-                    const delFee = cartDropMode === 'HUB_DROP' ? 0 : 20;
+                    const delFee = getDeliveryFee(cartDropMode);
                     const gstInr = Number((itemsTotal * 0.05).toFixed(2));
                     const grandTotal = Number((itemsTotal + delFee + gstInr).toFixed(2));
                     return (
@@ -1774,7 +1957,7 @@ export default function CustomerPortal() {
                       <span className="px-2">{qty}</span>
                       <button onClick={() => setQty(qty + 1)} className="px-2">+</button>
                     </div>
-                    <button onClick={() => { setCartDropMode('DOORSTEP'); openCheckoutForDish({ outletId: matchedWave.restaurant?.outletId || 'out_paradise_78', itemId: matchedWave.item_id, name: matchedWave.dish, outletName: matchedWave.restaurant?.name || 'Paradise Biryani House', priceInr: matchedWave.pricing_estimate?.item_price_inr || 260 }); }} className="px-4 py-2 rounded-xl brand-grad text-white font-bold text-xs">Join Wave (₹20 Del)</button>
+                    <button onClick={() => { setCartDropMode('DOORSTEP'); openCheckoutForDish({ outletId: matchedWave.restaurant?.outletId || 'out_paradise_78', itemId: matchedWave.item_id, name: matchedWave.dish, outletName: matchedWave.restaurant?.name || 'Paradise Biryani House', priceInr: matchedWave.pricing_estimate?.item_price_inr || 260 }); }} className="px-4 py-2 rounded-xl brand-grad text-white font-bold text-xs">Join Wave (₹{getDeliveryFee('DOORSTEP')} delivery)</button>
                     <button onClick={() => { setCartDropMode('HUB_DROP'); openCheckoutForDish({ outletId: matchedWave.restaurant?.outletId || 'out_paradise_78', itemId: matchedWave.item_id, name: matchedWave.dish, outletName: matchedWave.restaurant?.name || 'Paradise Biryani House', priceInr: matchedWave.pricing_estimate?.item_price_inr || 260 }); }} className="px-4 py-2 rounded-xl brand-grad text-white font-bold text-xs">Gate Hub Drop (₹0 Del)</button>
                     <button onClick={async () => { if (!requireAuth()) return; await api(`/v1/waves/${matchedWave.wave_id}/close`, 'POST', { allowSoloFallback: true }); showToast('Confirmed as Solo Fallback!'); refreshAll(authUser); }} className="px-3 py-2 rounded-xl border border-stone-300 text-xs font-bold">Continue Solo</button>
                   </div>
@@ -1797,12 +1980,25 @@ export default function CustomerPortal() {
             </div>
 
             <div id="my-orders-sec" className="card p-5">
-              <h2 className="font-extrabold text-base mb-3">My Orders ({myOrders.length})</h2>
+              <div className="flex justify-between items-center mb-3">
+                <h2 className="font-extrabold text-base">My Orders ({orderHistoryTotal})</h2>
+                {authUser && <button onClick={() => loadOrderHistory(1)} className="px-3 py-1 rounded-xl bg-stone-100 text-xs font-bold hover:bg-stone-200">↻ Full History ({orderHistoryTotal})</button>}
+              </div>
               {!authUser ? (
                 <p className="text-xs text-stone-500">Sign in when ordering to track your Meal Waves, cashback &amp; locker OTPs.</p>
               ) : (
-                <div className="space-y-2.5 max-h-72 overflow-auto">
-                  {myOrders.map((o) => {
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-2">
+                    <input value={orderHistorySearch} onChange={(e) => setOrderHistorySearch(e.target.value)} placeholder="Search dish or order ID" className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-stone-200 text-xs" />
+                    <select value={orderHistoryFilter} onChange={(e) => setOrderHistoryFilter(e.target.value)} className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold">
+                      <option value="ALL">All statuses</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="FULFILLED">Fulfilled</option>
+                      <option value="CANCELLED">Cancelled / refunded</option>
+                    </select>
+                  </div>
+                  <div className="space-y-2.5 max-h-72 overflow-auto">
+                  {pagedOrders.map((o) => {
                     const orderTickets = (state.supportTickets || []).filter((t) => t.orderId === o.orderId);
                     const latestTicket = orderTickets[orderTickets.length - 1];
                     const stages = ['CONFIRMED', 'PREPARING', 'DISPATCHED', 'FULFILLED'];
@@ -1848,6 +2044,7 @@ export default function CustomerPortal() {
                                     const res = await api(`/v1/orders/${o.orderId}/cancel`, 'POST', { userId: authUser, reason: 'Customer cancelled' });
                                     showToast(`💸 Cancelled! ₹${res.refundAmount} refunded to Wallet`);
                                     refreshAll(authUser);
+                                    await loadOrderHistory(1);
                                   } catch (e) { showToast(`⚠️ ${e.message}`); }
                                 }}
                                 className="px-2 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 font-bold text-xs"
@@ -1868,7 +2065,17 @@ export default function CustomerPortal() {
                       </div>
                     );
                   })}
-                  {myOrders.length === 0 && <p className="text-xs text-stone-500">No orders yet. Join a Meal Wave above!</p>}
+                  {pagedOrders.length === 0 && <p className="text-xs text-stone-500">{orderHistorySearch || orderHistoryFilter !== 'ALL' ? 'No orders match these filters.' : 'No orders yet. Join a Meal Wave above!'}</p>}
+                  </div>
+                  {orderHistoryTotal > 10 && (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-stone-500">Page {orderHistoryPage} of {Math.ceil(orderHistoryTotal / 10)}</span>
+                      <div className="flex gap-2">
+                        <button type="button" disabled={orderHistoryPage <= 1} onClick={() => loadOrderHistory(orderHistoryPage - 1)} className="px-3 py-1.5 rounded-lg border disabled:opacity-40">Previous</button>
+                        <button type="button" disabled={orderHistoryPage >= Math.ceil(orderHistoryTotal / 10)} onClick={() => loadOrderHistory(orderHistoryPage + 1)} className="px-3 py-1.5 rounded-lg border disabled:opacity-40">Next</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2510,7 +2717,36 @@ export default function CustomerPortal() {
         </button>
       </div>
 
-      {toast && <div className="fixed bottom-20 right-6 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl z-50">{toast}</div>}
+
+      {/* Accessibility Modal */}
+      {showA11yModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 border border-stone-200">
+            <div className="flex justify-between items-center">
+              <h3 className="font-black text-base text-stone-900">♿ Accessibility Settings</h3>
+              <button onClick={() => setShowA11yModal(false)} className="px-2.5 py-1 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+            </div>
+            <div className="space-y-3 text-xs">
+              {[{ key: 'screenReader', label: '🔊 Screen Reader Mode', desc: 'Optimised for assistive technology' }, { key: 'highContrast', label: '🌓 High Contrast', desc: 'Increased colour contrast (WCAG AA)' }, { key: 'largeFonts', label: '🔤 Large Fonts', desc: 'Bigger text for easier reading' }].map((opt) => (
+                <label key={opt.key} className="flex justify-between items-center p-3 rounded-xl bg-stone-50 border border-stone-200 cursor-pointer">
+                  <div>
+                    <div className="font-extrabold text-stone-900">{opt.label}</div>
+                    <div className="text-[11px] text-stone-500">{opt.desc}</div>
+                  </div>
+                  <input type="checkbox" checked={accessibilityPrefs[opt.key]} onChange={(e) => saveAccessibility({ ...accessibilityPrefs, [opt.key]: e.target.checked })} className="w-4 h-4" />
+                </label>
+              ))}
+            </div>
+            {carbonData && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                <div className="font-extrabold text-emerald-900">{carbonData.badge} Carbon Footprint</div>
+                <div className="text-emerald-700 mt-0.5">CO₂ Saved: <b>{carbonData.co2SavedKg} kg</b> • Hub Drops: {carbonData.hubDropOrders} • Wave Orders: {carbonData.waveOrders}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {toast && <div role="status" aria-live={accessibilityPrefs.screenReader ? 'polite' : 'off'} className="fixed bottom-20 right-6 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl z-50">{toast}</div>}
     </div>
   );
 }

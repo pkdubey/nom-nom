@@ -31,6 +31,15 @@ export default function RestaurantPortal() {
   const [kotTicket, setKotTicket] = useState(null);
   const { address: liveAddress, detecting: detectingLoc, detectLocation } = useLiveLocation();
   const [toast, setToast] = useState('');
+  const [outletType, setOutletType] = useState('');
+  const [showHoursModal, setShowHoursModal] = useState(false);
+  const [hoursForm, setHoursForm] = useState({ mon: { open: '09:00', close: '22:00' }, tue: { open: '09:00', close: '22:00' }, wed: { open: '09:00', close: '22:00' }, thu: { open: '09:00', close: '22:00' }, fri: { open: '09:00', close: '22:00' }, sat: { open: '10:00', close: '23:00' }, sun: { open: '10:00', close: '22:00' } });
+  const [hoursTimezone, setHoursTimezone] = useState('Asia/Kolkata');
+  const [isOpenNow, setIsOpenNow] = useState(null);
+  const [operatingStatus, setOperatingStatus] = useState(null);
+  const [showNutriModal, setShowNutriModal] = useState(false);
+  const [nutriItem, setNutriItem] = useState(null);
+  const [nutriForm, setNutriForm] = useState({ calories: '', protein: '', carbs: '', fat: '', allergens: [] });
 
   const printKotTicket = (ticket) => {
     try {
@@ -96,16 +105,79 @@ export default function RestaurantPortal() {
     setTimeout(() => setToast(''), 3200);
   };
 
+  const checkIsOpen = async (id) => {
+    try {
+      const result = await api(`/v1/outlets/${id}/is-open`);
+      setIsOpenNow(result.isOpen);
+      setOperatingStatus(result);
+    } catch (e) {
+      setIsOpenNow(null);
+      setOperatingStatus(null);
+      notify(`Could not check outlet hours: ${e.message}`);
+    }
+  };
+
+  const saveHours = async () => {
+    try {
+      await api(`/v1/outlets/${outletId}/hours`, 'PUT', { schedule: hoursForm, timezone: hoursTimezone });
+      notify('Operating hours saved!');
+      setShowHoursModal(false);
+      load();
+    } catch (e) {
+      notify(`Could not save operating hours: ${e.message}`);
+    }
+  };
+
+  const saveOutletType = async (type) => {
+    try {
+      await api(`/v1/outlets/${outletId}/type`, 'PUT', { outletType: type });
+      setOutletType(type);
+      notify(`Outlet type set to ${type}`);
+      load();
+    } catch (e) {
+      notify(`Could not update outlet type: ${e.message}`);
+    }
+  };
+
+  const saveNutrition = async () => {
+    if (!nutriItem) return;
+    try {
+      await api(`/v1/outlets/${outletId}/menu/${nutriItem.itemId}/nutrition`, 'PUT', {
+        calories: Number(nutriForm.calories) || null,
+        protein: nutriForm.protein || null,
+        carbs: nutriForm.carbs || null,
+        fat: nutriForm.fat || null,
+        allergens: nutriForm.allergens,
+      });
+      notify(`Nutrition saved for ${nutriItem.name}`);
+      setShowNutriModal(false);
+      load();
+    } catch (e) {
+      notify(`Could not save nutrition: ${e.message}`);
+    }
+  };
+
   const load = async () => {
     const st = await api('/v1/state');
     setState(st);
     if (outletId) {
+      const currentOutlet = st.outlets.find((item) => item.outletId === outletId);
+      if (currentOutlet) {
+        setOutletType(currentOutlet.outletType || '');
+        setHoursTimezone(currentOutlet.timezone || st.config?.defaultTimeZone || 'Asia/Kolkata');
+        if (currentOutlet.operatingHours) {
+          setHoursForm(Object.fromEntries(
+            ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, currentOutlet.operatingHours[day] || null]),
+          ));
+        }
+      }
       setInvoice(await api(`/v1/restaurant/${outletId}/invoice`).catch(() => null));
     }
   };
 
   useEffect(() => {
     load();
+    if (outletId) checkIsOpen(outletId);
   }, [outletId]);
 
   const sendPartnerOtp = async () => {
@@ -447,7 +519,7 @@ export default function RestaurantPortal() {
                 {outlet.status === 'Active' ? '● ONLINE' : '⏸ PAUSED'}
               </span>
             </div>
-            <div className="text-[11px] text-stone-500">{outletId} • <button onClick={detectLocation} className="hover:text-[#F97316] font-semibold">📍 {detectingLoc ? 'Detecting GPS...' : liveAddress}</button> • {outlet.hygieneShield || 'STANDARD'}</div>
+            <div className="text-[11px] text-stone-500">{outletId} • <button onClick={detectLocation} className="hover:text-[#F97316] font-semibold">📍 {detectingLoc ? 'Detecting GPS...' : liveAddress}</button> • {outlet.hygieneShield || 'STANDARD'}{outlet.outletType ? <span className="ml-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-bold">{outlet.outletType}</span> : null}</div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -462,6 +534,7 @@ export default function RestaurantPortal() {
           >
             {outlet.status === 'Active' ? '● Accepting Orders' : '⏸ Store PAUSED (Tap to Open)'}
           </button>
+          <button onClick={() => setShowHoursModal(true)} className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold">🕐 Hours{isOpenNow === false ? ' (Closed)' : isOpenNow === true ? ' (Open)' : ''}</button>
           <button onClick={() => setShowSupportModal(true)} className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold">🎧 Support</button>
           <button onClick={logout} className="px-3 py-1.5 rounded-xl bg-red-50 text-red-600 text-xs font-bold">🚪 Logout</button>
         </div>
@@ -570,7 +643,16 @@ export default function RestaurantPortal() {
           <div className="card p-6 space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-3">
               <h2 className="font-extrabold text-base">🍽️ Menu &amp; Inventory (Dine-In Price Parity)</h2>
-              <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)} placeholder="Search menu items..." className="w-60 px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold" />
+              <div className="flex items-center gap-2">
+                <select value={outletType || outlet.outletType || ''} onChange={(e) => saveOutletType(e.target.value)} className="px-3 py-2 rounded-xl border text-xs font-bold bg-white" title="Outlet Type">
+                  <option value="">Kitchen Type</option>
+                  <option value="DINE_IN">🍽️ Dine-In</option>
+                  <option value="DELIVERY_ONLY">🛵 Delivery Only</option>
+                  <option value="GHOST_KITCHEN">👻 Ghost Kitchen</option>
+                  <option value="CLOUD_KITCHEN">☁️ Cloud Kitchen</option>
+                </select>
+                <input value={menuQuery} onChange={(e) => setMenuQuery(e.target.value)} placeholder="Search menu items..." className="w-48 px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold" />
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredMenu.map((m) => (
@@ -598,7 +680,11 @@ export default function RestaurantPortal() {
                         <button onClick={() => setEditingItemId('')} className="px-2 py-1 rounded-lg border bg-white">Cancel</button>
                       </div>
                     ) : (
-                      <div className="text-stone-500 mt-0.5">Dine-In Parity: <b>₹{m.priceInr}</b> • Thermal Cap: {m.maxThermalDecayMin}m</div>
+                      <>
+                        <div className="text-stone-500 mt-0.5">Dine-In Parity: <b>₹{m.priceInr}</b> • Thermal Cap: {m.maxThermalDecayMin}m</div>
+                        {m.allergens?.length > 0 && <div className="text-[10px] text-amber-700 font-bold mt-0.5">⚠️ Allergens: {m.allergens.join(', ')}</div>}
+                        {m.nutrition?.calories && <div className="text-[10px] text-sky-700 font-bold">{m.nutrition.calories} kcal • P:{m.nutrition.protein}g C:{m.nutrition.carbs}g F:{m.nutrition.fat}g</div>}
+                      </>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -607,6 +693,13 @@ export default function RestaurantPortal() {
                       className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-100"
                     >
                       Edit ₹
+                    </button>
+                    <button
+                      onClick={() => { setNutriItem(m); setNutriForm({ calories: m.nutrition?.calories || '', protein: m.nutrition?.protein || '', carbs: m.nutrition?.carbs || '', fat: m.nutrition?.fat || '', allergens: m.allergens || [] }); setShowNutriModal(true); }}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 font-bold hover:bg-amber-100"
+                      title="Edit Allergens & Nutrition"
+                    >
+                      🥗
                     </button>
                     <button
                       onClick={async () => {
@@ -824,7 +917,72 @@ export default function RestaurantPortal() {
         </div>
       )}
 
-      {toast && <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
+      {/* Operating Hours Modal */}
+      {showHoursModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="card max-w-lg w-full p-6 space-y-4 relative max-h-[90vh] overflow-y-auto">
+            <button onClick={() => setShowHoursModal(false)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+            <h2 className="text-base font-extrabold">🕐 Operating Hours</h2>
+            {operatingStatus && <p className="text-xs text-stone-600">Current local time: <b>{operatingStatus.localTime}</b> • {operatingStatus.timezone} • {operatingStatus.isOpen ? 'Open now' : 'Closed now'}</p>}
+            <label className="block text-xs font-bold text-stone-600">Outlet time zone (IANA)
+              <input value={hoursTimezone} onChange={(e) => setHoursTimezone(e.target.value)} placeholder="e.g. Europe/Paris" className="w-full mt-1 px-3 py-2 rounded-xl border font-semibold" />
+            </label>
+            <div className="space-y-2">
+              {Object.entries(hoursForm).map(([day, slot]) => (
+                <div key={day} className="flex items-center gap-2 text-xs">
+                  <span className="w-8 font-extrabold uppercase text-stone-600">{day}</span>
+                  {slot ? (
+                    <>
+                      <input type="time" value={slot.open} onChange={(e) => setHoursForm((current) => ({ ...current, [day]: { ...slot, open: e.target.value } }))} className="px-2 py-1.5 rounded-lg border font-semibold" />
+                      <span className="text-stone-400">to</span>
+                      <input type="time" value={slot.close} onChange={(e) => setHoursForm((current) => ({ ...current, [day]: { ...slot, close: e.target.value } }))} className="px-2 py-1.5 rounded-lg border font-semibold" />
+                      <button type="button" onClick={() => setHoursForm((current) => ({ ...current, [day]: null }))} className="text-rose-700 font-bold">Closed</button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex-1 text-stone-500">Closed</span>
+                      <button type="button" onClick={() => setHoursForm((current) => ({ ...current, [day]: { open: '09:00', close: '22:00' } }))} className="text-emerald-700 font-bold">Set hours</button>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <button onClick={saveHours} className="w-full py-2.5 rounded-xl brand-grad text-white font-extrabold text-xs">Save Hours →</button>
+          </div>
+        </div>
+      )}
+
+      {/* Allergen & Nutrition Modal */}
+      {showNutriModal && nutriItem && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="card max-w-md w-full p-6 space-y-4 relative">
+            <button onClick={() => setShowNutriModal(false)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+            <h2 className="text-base font-extrabold">🥗 Allergens & Nutrition — {nutriItem.name}</h2>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {[['calories', 'Calories (kcal)'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)']].map(([k, label]) => (
+                <div key={k}>
+                  <label className="font-bold text-stone-600">{label}</label>
+                  <input type="number" value={nutriForm[k]} onChange={(e) => setNutriForm({ ...nutriForm, [k]: e.target.value })} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border font-semibold" />
+                </div>
+              ))}
+            </div>
+            <div>
+              <label className="text-xs font-bold text-stone-600">Allergens</label>
+              <div className="flex flex-wrap gap-2 mt-1">
+                {['GLUTEN', 'DAIRY', 'NUTS', 'SOY', 'EGGS'].map((a) => (
+                  <label key={a} className="flex items-center gap-1 text-xs font-semibold cursor-pointer">
+                    <input type="checkbox" checked={nutriForm.allergens.includes(a)} onChange={(e) => setNutriForm({ ...nutriForm, allergens: e.target.checked ? [...nutriForm.allergens, a] : nutriForm.allergens.filter((x) => x !== a) })} />
+                    {a}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <button onClick={saveNutrition} className="w-full py-2.5 rounded-xl brand-grad text-white font-extrabold text-xs">Save Nutrition →</button>
+          </div>
+        </div>
+      )}
+
+      {toast && <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-white font-bold text-xs shadow-xl">{toast}</div>}
     </div>
   );
 }

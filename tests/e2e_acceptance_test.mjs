@@ -31,7 +31,8 @@ const ordA = eng.joinAndCheckout({ waveId, userId: 'cust_A', quantity: 1, dropMo
 // Idempotent retry check
 const ordARetry = eng.joinAndCheckout({ waveId, userId: 'cust_A', quantity: 1, dropMode: 'DOORSTEP', idempotencyKey: 'idem_A_1' });
 assert.equal(ordA.orderId, ordARetry.orderId, 'Idempotency key must prevent duplicate orders');
-assert.equal(ordA.finalPayable, 280, 'Tier 1: 260 + 20 delivery');
+assert.equal(ordA.deliveryFee, eng.computeDynamicDeliveryFee({ h3Cell: eng.waves.get(waveId).h3Cell }).feeInr, 'Order fee must match the dynamic fee quote');
+assert.equal(ordA.finalPayable, 260 + ordA.deliveryFee, 'Tier 1: item subtotal plus quoted delivery fee');
 
 for (let i = 2; i <= 5; i++) {
   const uid = `cust_${i}`;
@@ -60,6 +61,8 @@ assert.equal(kds.participantTickets.length, 5);
 const podRes = eng.verifyPodAndFulfill(ordA.orderId, { qrSeal: ordA.qrSeal });
 assert.equal(podRes.order.status, 'Fulfilled');
 assert.equal(podRes.billingMeter.amountInr, 20);
+assert.equal(eng.getOrderHistory('cust_A', { status: 'FULFILLED', search: ordA.orderId }).orders[0].orderId, ordA.orderId);
+assert.equal(eng.getOrderHistory('cust_A', { status: 'ACTIVE', search: ordA.orderId }).total, 0);
 
 // Simulate 499 more fulfilled orders at ₹20/order -> total 500 = ₹10,000
 for (let k = 0; k < 499; k++) {
@@ -106,6 +109,24 @@ eng.kdsAction(corrWave.waveId, 'accept', { prepMinutes: 15 });
 const readyRes = eng.kdsAction(corrWave.waveId, 'ready');
 assert.ok(readyRes.route.routeId);
 assert.equal(readyRes.route.mode, 'CORRIDOR');
+assert.equal(eng.updateRouteProgress(readyRes.route.routeId, 'rider_ravi_78', 'PICKED_UP').status, 'PICKED_UP');
+assert.equal(eng.updateRouteProgress(readyRes.route.routeId, 'rider_ravi_78', 'AT_HUB').status, 'AT_HUB');
+assert.throws(() => eng.updateRouteProgress(readyRes.route.routeId, 'rider_ravi_78', 'ASSIGNED'), /cannot move backwards/);
+const liveTrack = eng.getLiveOrderTracking(waRes.order.orderId);
+assert.equal(liveTrack.phase, 'Rider arrived at the delivery hub');
+assert.equal(liveTrack.riderLocation, null, 'Tracking must not report a fabricated GPS position');
+
+eng.setOutletHours('out_satvik_78', {
+  schedule: { tue: { open: '17:00', close: '20:00' } },
+  timezone: 'Europe/Paris',
+});
+assert.equal(eng.isOutletOpen('out_satvik_78', new Date('2026-12-15T17:00:00Z')).isOpen, true, 'Hours use the outlet local time zone');
+eng.setOutletHours('out_satvik_78', {
+  schedule: { tue: { open: '22:00', close: '02:00' } },
+  timezone: 'UTC',
+});
+assert.equal(eng.isOutletOpen('out_satvik_78', new Date('2026-12-16T01:00:00Z')).isOpen, true, 'Overnight schedules stay open after midnight');
+assert.throws(() => eng.setOutletHours('out_satvik_78', { schedule: {}, timezone: 'Not/A_Timezone' }), RangeError);
 
 // Online Restaurant Onboarding (Draft -> Active -> Searchable)
 const draft = eng.saveOnboardingDraft({ restaurantName: 'Noida Spice', ownerName: 'Raj', fssaiNo: 'FSSAI-1' });
@@ -396,6 +417,37 @@ const profPatchRes = await fetch(`http://localhost:${port}/v1/users/profile`, {
   body: JSON.stringify({ userId: 'cust_A', name: 'Pavan Kumar', email: 'pavan@nomnom.in', defaultDropMode: 'HUB_DROP' }),
 }).then((r) => r.json());
 assert.equal(profPatchRes.name, 'Pavan Kumar');
+
+const favoriteToggle = await fetch(`http://localhost:${port}/v1/favorites/toggle`, {
+  method: 'POST',
+  body: JSON.stringify({ userId: 'cust_A', type: 'dish', id: 'itm_biryani' }),
+}).then((r) => r.json());
+assert.ok(favoriteToggle.favorites.dishes.includes('itm_biryani'));
+const favoritesHttp = await fetch(`http://localhost:${port}/v1/favorites/cust_A`).then((r) => r.json());
+assert.ok(favoritesHttp.favoriteDishIds.includes('itm_biryani'));
+
+const historyHttp = await fetch(`http://localhost:${port}/v1/orders/history/cust_A?page=1&limit=1&status=ALL`).then((r) => r.json());
+assert.equal(historyHttp.page, 1);
+assert.equal(historyHttp.limit, 1);
+assert.ok(historyHttp.total >= historyHttp.orders.length);
+
+const localeHttp = await fetch(`http://localhost:${port}/v1/users/locale`, {
+  method: 'PUT',
+  body: JSON.stringify({ userId: 'cust_A', locale: 'fr-FR', timezone: 'Europe/Paris' }),
+}).then((r) => r.json());
+assert.equal(localeHttp.locale, 'fr-FR');
+assert.equal(localeHttp.timezone, 'Europe/Paris');
+const invalidLocaleHttp = await fetch(`http://localhost:${port}/v1/users/locale`, {
+  method: 'PUT',
+  body: JSON.stringify({ userId: 'cust_A', locale: 'fr-FR', timezone: 'Invalid/Zone' }),
+});
+assert.equal(invalidLocaleHttp.status, 400);
+
+const trackHttp = await fetch(`http://localhost:${port}/v1/orders/${quickOrderRes.orderId}/track`).then((r) => r.json());
+assert.equal(trackHttp.orderId, quickOrderRes.orderId);
+assert.equal(trackHttp.riderLocation, null);
+const hubFeeHttp = await fetch(`http://localhost:${port}/v1/delivery/fee?dropMode=HUB_DROP`).then((r) => r.json());
+assert.equal(hubFeeHttp.feeInr, 0);
 
 // AI Module E2E Checks: Insights, Demand Forecast, Dish Cluster, MCP Tools, BRL-004 Executor & Bilingual Chatbot
 const aiInsights = await fetch(`http://localhost:${port}/v1/ai/insights`).then((r) => r.json());
