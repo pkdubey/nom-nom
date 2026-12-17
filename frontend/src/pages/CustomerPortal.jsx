@@ -74,6 +74,7 @@ export default function CustomerPortal() {
   const [custPortion, setCustPortion] = useState('Regular');
   const [custSpice, setCustSpice] = useState('Medium');
   const [custAddons, setCustAddons] = useState([]);
+  const [storefrontOutletId, setStorefrontOutletId] = useState(null);
   const [ratingModalOrder, setRatingModalOrder] = useState(null);
   const [rateStars, setRateStars] = useState(5);
   const [rateReview, setRateReview] = useState('Hot & fresh delivery!');
@@ -1616,7 +1617,9 @@ export default function CustomerPortal() {
                   </div>
                   <div className="p-4">
                     <div className="font-extrabold text-sm">{r.name}</div>
-                    <div className="text-xs text-stone-500 mt-0.5">{r.outletName} • <span className="text-amber-500 font-bold">{r.rating} ★</span> {r.distanceKm !== null && r.distanceKm !== undefined ? `• ${r.distanceKm} km` : ''}</div>
+                    <div className="text-xs text-stone-500 mt-0.5">
+                      <button type="button" onClick={() => setStorefrontOutletId(r.outletId)} className="hover:text-[#059669] hover:underline font-semibold">{r.outletName}</button> • <span className="text-amber-500 font-bold">{r.rating} ★</span> {r.distanceKm !== null && r.distanceKm !== undefined ? `• ${r.distanceKm} km` : ''}
+                    </div>
                     <div className="mt-2">
                       <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">✓ Dine-In Price Parity</span>
                     </div>
@@ -1733,9 +1736,24 @@ export default function CustomerPortal() {
             </div>
 
             <div className="card border-2 border-[#F97316]/40 p-5 space-y-3">
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <h2 className="font-extrabold text-base">🌊 Live Meal Wave Invitation</h2>
-                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700">⏱️ 08:00</span>
+                <div className="flex items-center gap-1.5">
+                  {matchedWave && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const txt = `Join my Nom Nom Meal Wave for ${matchedWave.dish} from ${matchedWave.restaurant?.name} & save ₹${matchedWave.pricing_estimate?.estimated_saving_inr || 25} with ₹0 Gate Hub Drop! ${window.location.origin}/?wave=${matchedWave.wave_id}`;
+                        navigator.clipboard?.writeText(txt).catch(() => {});
+                        showToast('🔗 Wave Invite Link copied! Share with neighbours');
+                      }}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                    >
+                      🔗 Share Wave
+                    </button>
+                  )}
+                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700">⏱️ 08:00</span>
+                </div>
               </div>
               {matchedWave ? (
                 <>
@@ -2154,6 +2172,68 @@ export default function CustomerPortal() {
           </div>
         </div>
       )}
+
+      {storefrontOutletId && (() => {
+        const outletObj = (state.outlets || []).find((o) => o.outletId === storefrontOutletId);
+        if (!outletObj) return null;
+        const outletReviews = (state.orders || []).filter((o) => o.outletId === storefrontOutletId && o.rating);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-lg w-full max-h-[86vh] overflow-y-auto p-6 shadow-2xl space-y-4 border border-stone-200">
+              <div className="flex justify-between items-start gap-3 border-b border-stone-100 pb-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-black text-lg text-stone-950">{outletObj.name}</h3>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">{outletObj.rating || 4.5} ★</span>
+                  </div>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    {outletObj.pureVegKitchen ? '🛡️ 100% Pure Veg Kitchen • ' : ''}{outletObj.dietaryCertification || 'Hygiene Shield Verified'} • Dine-In Price Parity
+                  </p>
+                </div>
+                <button onClick={() => setStorefrontOutletId(null)} className="px-2.5 py-1 rounded-full bg-stone-100 text-xs font-bold">✕</button>
+              </div>
+              <div className="space-y-2.5">
+                <div className="text-xs font-extrabold text-stone-700 uppercase tracking-wider">Full Kitchen Menu ({(outletObj.menu || []).length})</div>
+                {(outletObj.menu || []).map((m) => (
+                  <div key={m.itemId} className="p-3 rounded-2xl bg-stone-50 border border-stone-200 flex justify-between items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img src={DISH_IMAGES[m.itemId] || DEFAULT_DISH_IMG} alt={m.name} className="w-14 h-14 rounded-xl object-cover shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-xs text-stone-900 truncate">{m.name}</div>
+                        <div className="text-[11px] text-stone-500">{m.foodType} • ⏱️ {m.maxThermalDecayMin}m SLA</div>
+                        <div className="font-extrabold text-xs text-[#059669] mt-0.5">₹{m.priceInr}</div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setStorefrontOutletId(null);
+                        setCustomizingDish({ ...m, outletId: outletObj.outletId, outletName: outletObj.name });
+                        setCustPortion('Regular');
+                        setCustSpice('Medium');
+                        setCustAddons([]);
+                      }}
+                      className="px-3 py-1.5 rounded-xl brand-grad text-white text-xs font-extrabold shrink-0"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {outletReviews.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-stone-100 text-xs">
+                  <div className="font-extrabold text-stone-700">Recent Customer Reviews</div>
+                  {outletReviews.slice(-3).map((rv) => (
+                    <div key={rv.orderId} className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 flex justify-between">
+                      <span className="text-stone-700 font-semibold">{rv.review || 'Hot & fresh!'}</span>
+                      <span className="font-extrabold text-amber-700">★{rv.rating}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {customizingDish && (
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
